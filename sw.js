@@ -1,4 +1,4 @@
-const CACHE = "gacha-checklist-v55";
+const CACHE = "gacha-checklist-v56";
 
 const PRECACHE_URLS = [
     "./",
@@ -9,6 +9,8 @@ const PRECACHE_URLS = [
     "./lib/time.js",
     "./lib/items.js",
     "./lib/reminders.js",
+    "./lib/icons.js",
+    "./fonts/plus-jakarta-sans.woff2",
     "./manifest.json",
     "./images/icon-192.png",
     "./images/icon-512.png",

@@ -8,6 +8,7 @@ import {
     migratePushCfg, buildOccurrences, validateReminder, describeReminder, customReminder,
     newReminderId, MAX_CUSTOM_REMINDERS, DAY_NAMES, NUDGE_THRESHOLD_PCT,
 } from './lib/reminders.js';
+import { icon as svgIcon } from './lib/icons.js';
 
 // True inside the Android app (Capacitor), false on the website. The app
 // bundles its files locally, so it skips the service worker, and it uses
@@ -873,19 +874,12 @@ function getChallengeStatus(gid, apiName) {
     return { state: "ended", text: "Recently ended" };
 }
 
-// Icons for the "Starts in"/"Ends in"/etc. status pills - inline SVGs
-// (stroke: currentColor, so they pick up whatever color the pill's state
-// class sets) copied from Lucide (MIT), rather than a runtime icon-font/JS
-// library, since these render into strings that get re-inserted via
-// innerHTML on every re-render - no init step to remember to re-run.
-const STATUS_ICONS = {
-    upcoming: `<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg>`,
-    live: `<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>`,
-    ended: `<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>`,
-};
+// Icons for the "Starts in"/"Ends in"/etc. status pills (Lucide, see
+// lib/icons.js). stroke is currentColor, so they take the pill's colour.
+const STATUS_ICON_NAMES = { upcoming: "hourglass", live: "clock", ended: "circle-check" };
 
 function statusIcon(state) {
-    return STATUS_ICONS[state] || STATUS_ICONS.live;
+    return svgIcon(STATUS_ICON_NAMES[state] || STATUS_ICON_NAMES.live, "status-icon");
 }
 
 function bannerCountdown(endTime) {
@@ -1127,7 +1121,10 @@ function renderCalendarTimeline(result) {
             <div class="cal-today" style="--at: ${calendarPct(range, now)}%" aria-hidden="true">
                 <span class="cal-today-label">Today ${todayLabel}</span>
             </div>
-            <ol class="cal-rows" aria-label="Banners and events">${visible.map(e => renderCalendarBar(e, range)).join("")}</ol>
+            <div class="cal-lanes">
+                <div class="cal-gridlines" aria-hidden="true">${"<span></span>".repeat(range.weeks)}</div>
+                <ol class="cal-rows" aria-label="Banners and events">${visible.map(e => renderCalendarBar(e, range)).join("")}</ol>
+            </div>
         </div>
     </div>`;
 }
@@ -1384,7 +1381,10 @@ function applyGlobalVisibility() {
     // it stays visible for all three. Settings isn't game-specific, so it's
     // hidden there.
     document.getElementById("quick-nav").classList.toggle("d-none", onSettings);
+    // Reset timers: the phone strip shows on the Checklist only; the
+    // desktop sidebar's block on every tab (CSS shows one or the other).
     document.getElementById("sub-nav").classList.toggle("d-none", state.hideTimers || !onChecklist);
+    document.getElementById("sidebar-timers").classList.toggle("d-none", state.hideTimers);
     document.getElementById("main-dashboard").classList.toggle("d-none", !onChecklist);
     document.getElementById("banners-view").classList.toggle("d-none", !onBanners);
     document.getElementById("calendar-view").classList.toggle("d-none", !onCalendar);
@@ -1449,16 +1449,16 @@ function renderWeeklyStreak() {
         const label = DAY_LABELS[i];
         const val = state.gwDays[i];
         if (i === todayIdx && (todayDoneLive || val === "done")) {
-            return `<div class="gw-pip completed" title="${label}">✓</div>`;
+            return `<div class="gw-pip completed" title="${label}">${svgIcon("check")}</div>`;
         }
         if (i === todayIdx) {
-            return `<div class="gw-pip current ${warnClass}" title="${label} (today)"><span class="gw-star"></span></div>`;
+            return `<div class="gw-pip current ${warnClass}" title="${label} (today)">${svgIcon("star", "gw-star")}</div>`;
         }
-        if (val === "done") return `<div class="gw-pip completed" title="${label}">✓</div>`;
-        if (val === "missed") return `<div class="gw-pip missed" title="${label} (missed)"><span class="gw-x"></span></div>`;
+        if (val === "done") return `<div class="gw-pip completed" title="${label}">${svgIcon("check")}</div>`;
+        if (val === "missed") return `<div class="gw-pip missed" title="${label} (missed)">${svgIcon("x")}</div>`;
         // Undecided: derive a display-only "missed" for past days so the row
         // still reads correctly even if a day was never explicitly resolved.
-        if (i < todayIdx) return `<div class="gw-pip missed" title="${label} (missed)"><span class="gw-x"></span></div>`;
+        if (i < todayIdx) return `<div class="gw-pip missed" title="${label} (missed)">${svgIcon("x")}</div>`;
         return `<div class="gw-pip ${warnClass}" title="${label}"></div>`;
     }).join("");
 
@@ -1488,8 +1488,8 @@ function renderWeeklyStreakEditor() {
         const label = DAY_LABELS[i];
         const val = gwDraft[i];
         const cls = val === "done" ? "completed" : val === "missed" ? "missed" : "";
-        const icon = val === "done" ? "✓" : val === "missed" ? "✕" : "";
-        return `<div class="gw-pip ${cls}" title="${label}" onclick="cycleWeeklyDay(${i})">${icon}</div>`;
+        const mark = val === "done" ? svgIcon("check") : val === "missed" ? svgIcon("x") : "";
+        return `<div class="gw-pip ${cls}" title="${label}" onclick="cycleWeeklyDay(${i})">${mark}</div>`;
     }).join("");
 
     return `
@@ -1547,7 +1547,7 @@ function buildDashboard() {
                     <div class="game-header-right">
                         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
                         <span class="game-progress">${done}/${total}</span>
-                        <span class="collapse-arrow">▼</span>
+                        ${svgIcon("chevron-down", "collapse-arrow")}
                     </div>
                 </div>
                 <div class="type-tabs">
@@ -1602,7 +1602,7 @@ function drawItem(gid, type, idx, t) {
     if (hasSub) {
         const done = t.sub.filter((_, si) => state.checked[`${id}-s-${si}`]).length;
         const total = t.min || t.sub.length;
-        counterLabel = ` <span class="text-secondary">(${done}/${total})</span>`;
+        counterLabel = ` <span class="task-count">(${done}/${total})</span>`;
     }
 
     return `
@@ -1611,7 +1611,7 @@ function drawItem(gid, type, idx, t) {
                 <input type="checkbox" class="form-check-input" ${checked} onclick="event.stopPropagation(); toggleTask('${id}', ${hasSub}, ${hasSub ? t.sub.length : 0})">
                 <span class="task-label ${state.checked[id] ? "strikethrough" : ""}">${label}${counterLabel}</span>
             </div>
-            ${hasSub ? `<div class="checklist-toggle-box ${open ? "active" : ""}" onclick="toggleMenu('${id}', event)"><span class="toggle-arrow ${open ? "rotated" : ""}">▼</span></div>` : ""}
+            ${hasSub ? `<div class="checklist-toggle-box ${open ? "active" : ""}" onclick="toggleMenu('${id}', event)">${svgIcon("chevron-down", `toggle-arrow${open ? " rotated" : ""}`)}</div>` : ""}
         </div>
         ${hasSub ? `<div class="subtask-container ${open ? "open" : ""}">
             ${t.sub.map((s, si) => `
@@ -1678,9 +1678,20 @@ function updateLiveText() {
     const now = Date.now();
     const pad = (n) => n.toString().padStart(2, "0");
     const d = getReset("d") - now;
-    document.getElementById("daily-timer").innerText = `${pad(Math.floor(d / 3600000))}:${pad(Math.floor((d % 3600000) / 60000))}:${pad(Math.floor((d % 60000) / 1000))}`;
-    document.getElementById("weekly-timer").innerText = Math.ceil((getReset("w") - now) / 86400000) + "d";
-    document.getElementById("monthly-timer").innerText = Math.ceil((getReset("m") - now) / 86400000) + "d";
+    const daily = `${pad(Math.floor(d / 3600000))}:${pad(Math.floor((d % 3600000) / 60000))}:${pad(Math.floor((d % 60000) / 1000))}`;
+    // Compact ("5d") for the phone strip; "5d 3h" where there's room
+    // (data-format="long", the desktop sidebar).
+    const span = (type, long) => {
+        const ms = Math.max(0, getReset(type) - now);
+        if (!long) return Math.ceil(ms / 86400000) + "d";
+        const days = Math.floor(ms / 86400000);
+        const hours = Math.floor((ms % 86400000) / 3600000);
+        return days > 0 ? `${days}d ${hours}h` : `${hours}h`;
+    };
+    document.querySelectorAll("[data-timer]").forEach(el => {
+        const type = el.dataset.timer;
+        el.textContent = type === "d" ? daily : span(type, el.dataset.format === "long");
+    });
 
     const gwTimer = document.getElementById("gw-reset-timer");
     if (gwTimer) {
@@ -1781,7 +1792,7 @@ function settingsSwitch(on, onclick, label, { sub, icon, badge } = {}) {
 function settingsActionRow(label, onclick, { sub, danger } = {}) {
     return `<button type="button" class="settings-row settings-action-row ${danger ? "danger" : ""}" onclick="${onclick}">
         <span class="settings-row-main">${rowText(label, sub)}</span>
-        <span class="settings-row-chevron" aria-hidden="true">&rsaquo;</span>
+        ${svgIcon("chevron-right", "settings-row-chevron")}
     </button>`;
 }
 
@@ -1830,7 +1841,7 @@ function field(label, control, hint) {
 
 function renderSettingsGeneral() {
     const checklist = settingsSwitch(!state.hideMonthly, "toggleConfig('monthly')", "Show Monthly tasks")
-        + settingsSwitch(!state.hideTimers, "toggleConfig('timers')", "Show reset timers", { sub: "Countdowns above the checklist" })
+        + settingsSwitch(!state.hideTimers, "toggleConfig('timers')", "Show reset timers", { sub: "Countdowns to the next resets" })
         + settingsSwitch(state.challengeEnabled, "toggleConfig('challenge')", "Challenge tab", { sub: "Endgame modes like Spiral Abyss, with live dates" });
 
     const gameRows = games.map(g =>
@@ -1846,9 +1857,9 @@ function renderSettingsGeneral() {
             + `<div class="settings-row settings-static-row">
                 <span class="settings-row-main">${rowText("Reward points", "Earned this cycle")}</span>
                 <span class="stepper" role="group" aria-label="Reward points">
-                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(-1)" aria-label="One point fewer" ${state.gwPoints <= 0 ? "disabled" : ""}>&minus;</button>
+                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(-1)" aria-label="One point fewer" ${state.gwPoints <= 0 ? "disabled" : ""}>${svgIcon("minus")}</button>
                     <output class="stepper-value" aria-live="polite">${state.gwPoints}/${GW_MAX_POINTS}</output>
-                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(1)" aria-label="One point more" ${state.gwPoints >= GW_MAX_POINTS ? "disabled" : ""}>+</button>
+                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(1)" aria-label="One point more" ${state.gwPoints >= GW_MAX_POINTS ? "disabled" : ""}>${svgIcon("plus")}</button>
                 </span>
             </div>`;
     }
@@ -1992,7 +2003,7 @@ function renderReminder(r) {
         <div class="reminder-head">
             <button type="button" class="reminder-summary" aria-expanded="${open}" onclick="expandReminder('${r.id}')">
                 ${rowText(escapeHtml(title), escapeHtml(subtitle))}
-                <span class="reminder-chevron" aria-hidden="true">&rsaquo;</span>
+                ${svgIcon("chevron-right", "reminder-chevron")}
             </button>
             <button type="button" class="reminder-switch" role="switch" aria-checked="${r.enabled}" aria-label="${escapeHtml(title)}" onclick="toggleReminder('${r.id}')">${toggleVisual(r.enabled)}</button>
         </div>
@@ -2027,7 +2038,7 @@ function renderSettingsNotifications() {
 
     html += settingsGroup("Your reminders",
         (custom.length ? custom.map(renderReminder).join("") : `<p class="settings-note">No reminders yet.</p>`)
-        + `<div class="settings-pad"><button type="button" class="s-btn s-btn-secondary s-btn-block" onclick="addReminder()" ${full ? "disabled" : ""}>${full ? `Up to ${MAX_CUSTOM_REMINDERS} reminders` : "+ Add reminder"}</button></div>`,
+        + `<div class="settings-pad"><button type="button" class="s-btn s-btn-secondary s-btn-block" onclick="addReminder()" ${full ? "disabled" : ""}>${full ? `Up to ${MAX_CUSTOM_REMINDERS} reminders` : `${svgIcon("plus")}Add reminder`}</button></div>`,
         { desc: "On the days you pick, at a set time or a random time in a window. Tap one to edit it." });
 
     html += `<p class="settings-note">${IS_NATIVE_APP
@@ -2151,6 +2162,15 @@ window.toggleConfig = (type, id) => {
 };
 
 // --- Init ---
+
+// Static icon slots in index.html (<span data-icon="name">). Runs before
+// initApp() awaits anything, so the nav and brand never sit empty.
+function hydrateIcons() {
+    document.querySelectorAll("[data-icon]").forEach(el => {
+        el.innerHTML = svgIcon(el.dataset.icon);
+    });
+}
+hydrateIcons();
 
 async function initApp() {
     // Adopt any synced state before running the local reset checks below -

@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
     <title>Gacha Checklist</title>
+    <link rel="preload" href="fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="styles.css">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="images/favicon.png">
@@ -16,19 +15,29 @@
     <div class="app-shell">
         <aside class="app-sidebar">
             <div class="brand">
-                <span class="brand-mark">&#10022;</span>
+                <span class="brand-mark" data-icon="sparkle"></span>
                 <span class="brand-name">GACHA<br>CHECKLIST</span>
             </div>
 
             <nav class="quick-nav" id="quick-nav"></nav>
+
+            <!-- Desktop rail only; phones keep the #sub-nav strip instead. -->
+            <section class="sidebar-timers" id="sidebar-timers" aria-label="Next resets">
+                <h2 class="sidebar-timers-title">Next resets</h2>
+                <dl class="sidebar-timers-list">
+                    <div class="sidebar-timer"><dt><span class="timer-dot timer-dot-d"></span>Daily</dt><dd class="timer-val" data-timer="d"></dd></div>
+                    <div class="sidebar-timer"><dt><span class="timer-dot timer-dot-w"></span>Weekly</dt><dd class="timer-val" data-timer="w" data-format="long"></dd></div>
+                    <div class="sidebar-timer"><dt><span class="timer-dot timer-dot-m"></span>Monthly</dt><dd class="timer-val" data-timer="m" data-format="long"></dd></div>
+                </dl>
+            </section>
         </aside>
 
         <div class="app-main">
             <div class="sub-nav" id="sub-nav">
                 <div class="sub-nav-inner">
-                    <span><span class="t-d">Daily: </span><span id="daily-timer" class="timer-val">--:--:--</span></span>
-                    <span><span class="t-w">Weekly: </span><span id="weekly-timer" class="timer-val">0d</span></span>
-                    <span><span class="t-m">Monthly: </span><span id="monthly-timer" class="timer-val">0d</span></span>
+                    <span><span class="t-d">Daily: </span><span class="timer-val" data-timer="d">--:--:--</span></span>
+                    <span><span class="t-w">Weekly: </span><span class="timer-val" data-timer="w">0d</span></span>
+                    <span><span class="t-m">Monthly: </span><span class="timer-val" data-timer="m">0d</span></span>
                 </div>
             </div>
 
@@ -43,19 +52,19 @@
 
         <nav class="bottom-nav">
             <a href="#" class="bottom-nav-item" id="nav-checklist" onclick="setAppTab('checklist'); return false;">
-                <span class="bottom-nav-icon">&#9745;</span>
+                <span class="bottom-nav-icon" data-icon="list-checks"></span>
                 <span class="bottom-nav-label">Checklist</span>
             </a>
             <a href="#" class="bottom-nav-item" id="nav-banners" onclick="setAppTab('banners'); return false;">
-                <span class="bottom-nav-icon">&#9670;</span>
+                <span class="bottom-nav-icon" data-icon="gem"></span>
                 <span class="bottom-nav-label">Banners</span>
             </a>
             <a href="#" class="bottom-nav-item" id="nav-calendar" onclick="setAppTab('calendar'); return false;">
-                <span class="bottom-nav-icon">&#9638;</span>
+                <span class="bottom-nav-icon" data-icon="calendar-days"></span>
                 <span class="bottom-nav-label">Calendar</span>
             </a>
             <a href="#" class="bottom-nav-item" id="nav-settings" onclick="setAppTab('settings'); return false;">
-                <span class="bottom-nav-icon">&#9776;</span>
+                <span class="bottom-nav-icon" data-icon="settings"></span>
                 <span class="bottom-nav-label">Settings</span>
             </a>
         </nav>

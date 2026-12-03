@@ -1,3 +1,14 @@
+/* The app's one typeface, self-hosted (see scripts/vendor-assets.mjs) so
+   it also works offline and inside the Android app. */
+@font-face {
+    font-family: "Plus Jakarta Sans";
+    font-style: normal;
+    font-weight: 200 800;
+    font-display: swap;
+    src: url("fonts/plus-jakarta-sans.woff2") format("woff2-variations"),
+        url("fonts/plus-jakarta-sans.woff2") format("woff2");
+}
+
 :root {
     --bg-dark: #08090b;
     --card-bg: #131519;
@@ -7,19 +18,104 @@
     --text-primary: #f4f4f5;
     --text-secondary: #a1a1aa;
     --text-tertiary: #7c7c85;
+    --text-muted: #52525b;
     --gi-color: #ecc792;
     --hi3-color: #ff27dc;
     --hsr-color: #9900ff;
     --zzz-color: #ff6d01;
+    /* Status colours (and the daily/weekly/monthly reset hues). */
+    --danger: #f87171;
+    --warning: #facc15;
+    --success: #4ade80;
+    --weekly: #fbbf24;
+    --monthly: #34d399;
     --radius-sm: 8px;
     --radius-md: 12px;
     --radius-lg: 18px;
     --sidebar-width: 260px;
     --content-max-width: 880px;
+    --font: "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
-* {
+/* --- Base (what the app used from Bootstrap's reboot, nothing more) --- */
+*,
+*::before,
+*::after {
     box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    margin: 0 0 0.5rem;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
+p, ol, ul, dl {
+    margin: 0 0 1rem;
+}
+
+ol, ul {
+    padding-left: 2rem;
+}
+
+dt {
+    font-weight: 700;
+}
+
+dd {
+    margin: 0 0 0.5rem;
+}
+
+b, strong {
+    font-weight: bolder;
+}
+
+img, svg {
+    vertical-align: middle;
+}
+
+button, input, select, textarea {
+    margin: 0;
+    font: inherit;
+    line-height: inherit;
+    color: inherit;
+}
+
+button:not(:disabled) {
+    cursor: pointer;
+}
+
+label, output {
+    display: inline-block;
+}
+
+[hidden],
+.d-none {
+    display: none !important;
+}
+
+::selection {
+    background: color-mix(in srgb, var(--gi-color) 35%, transparent);
+    color: var(--text-primary);
+}
+
+/* Lucide icons (lib/icons.js): sized by the surrounding text, coloured by
+   currentColor. */
+.icon {
+    width: 1em;
+    height: 1em;
+    flex-shrink: 0;
 }
 
 /* Thin, low-contrast scrollbars everywhere (calendar's horizontal
@@ -53,13 +149,9 @@ html, body {
 }
 
 body {
-    background:
-        radial-gradient(circle at 15% 0%, rgba(74, 222, 128, 0.06), transparent 30%),
-        radial-gradient(circle at 85% 15%, rgba(96, 165, 250, 0.06), transparent 30%),
-        var(--bg-dark);
-    background-attachment: fixed;
-    color: #efefef;
-    font-family: "Plus Jakarta Sans", sans-serif;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+    font-family: var(--font);
 }
 
 /* --- App Shell --- */
@@ -94,9 +186,13 @@ body {
 }
 
 .brand-mark {
+    display: flex;
     color: var(--gi-color);
-    font-size: 1.1rem;
-    filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.6));
+    font-size: 1.15rem;
+}
+
+.brand-mark .icon {
+    fill: currentColor;
 }
 
 .brand-name {
@@ -104,10 +200,7 @@ body {
     font-weight: 800;
     letter-spacing: 2px;
     line-height: 1.25;
-    background: linear-gradient(90deg, #fff, var(--text-secondary));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: var(--text-primary);
 }
 
 /* --- Bottom Navigation --- */
@@ -124,11 +217,6 @@ body {
     background: rgba(10, 11, 13, 0.94);
     backdrop-filter: blur(18px);
     border-top: 1px solid var(--border-color);
-}
-
-.bottom-nav-dropdown {
-    flex: 1 1 0;
-    max-width: 160px;
 }
 
 .bottom-nav-item {
@@ -150,18 +238,18 @@ body {
 }
 
 .bottom-nav-item:hover {
-    color: #fff;
+    color: var(--text-primary);
     background: rgba(255, 255, 255, 0.06);
 }
 
 .bottom-nav-item.active {
-    color: #fff;
+    color: var(--text-primary);
     background: rgba(255, 255, 255, 0.08);
 }
 
 .bottom-nav-icon {
-    font-size: 1.15rem;
-    line-height: 1;
+    display: flex;
+    font-size: 1.2rem;
     color: var(--gi-color);
 }
 
@@ -212,7 +300,7 @@ body {
 }
 
 .settings-tab:hover {
-    color: #fff;
+    color: var(--text-primary);
     background: rgba(255, 255, 255, 0.06);
 }
 
@@ -335,7 +423,7 @@ body {
 .settings-row-label {
     font-size: 0.95rem;
     font-weight: 600;
-    color: #efefef;
+    color: var(--text-primary);
 }
 
 .settings-row-sub {
@@ -346,12 +434,11 @@ body {
 
 .settings-row-chevron {
     color: var(--text-tertiary);
-    font-size: 1.2rem;
-    flex-shrink: 0;
+    font-size: 1rem;
 }
 
 .settings-action-row.danger .settings-row-label {
-    color: #f87171;
+    color: var(--danger);
 }
 
 .settings-note {
@@ -435,7 +522,7 @@ body {
     border-radius: 6px;
     background: color-mix(in srgb, var(--game-accent) 20%, transparent);
     color: var(--game-accent);
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.7rem;
     font-weight: 800;
     text-align: center;
@@ -493,9 +580,11 @@ body {
     border-radius: 10px;
     border: 1px solid var(--border-color-strong);
     background: rgba(255, 255, 255, 0.04);
-    color: #fff;
-    font-size: 1.1rem;
-    line-height: 1;
+    color: var(--text-primary);
+    font-size: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .stepper-btn:hover:not(:disabled) {
@@ -509,7 +598,7 @@ body {
 .stepper-value {
     min-width: 44px;
     text-align: center;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     color: var(--gi-color);
 }
@@ -551,7 +640,7 @@ body {
 .s-btn-secondary {
     background: rgba(255, 255, 255, 0.06);
     border-color: var(--border-color-strong);
-    color: #fff;
+    color: var(--text-primary);
 }
 
 .s-btn-secondary:hover:not(:disabled) {
@@ -561,7 +650,7 @@ body {
 .s-btn-danger-ghost {
     background: transparent;
     border-color: rgba(248, 113, 113, 0.35);
-    color: #f87171;
+    color: var(--danger);
 }
 
 .s-btn-danger-ghost:hover:not(:disabled) {
@@ -617,7 +706,7 @@ body {
     border-radius: 10px;
     border: 1px solid var(--border-color-strong);
     background: rgba(0, 0, 0, 0.3);
-    color: #fff;
+    color: var(--text-primary);
     font: inherit;
     font-size: 0.95rem;
     color-scheme: dark;
@@ -636,7 +725,7 @@ body {
 .s-input-time {
     width: auto;
     min-width: 120px;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
 }
 
 .s-input-group {
@@ -681,12 +770,12 @@ body {
 }
 
 .seg-btn:hover {
-    color: #fff;
+    color: var(--text-primary);
 }
 
 .seg-btn.active {
     background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    color: var(--text-primary);
 }
 
 .s-field .seg + .s-input,
@@ -762,7 +851,7 @@ body {
 
 .reminder-chevron {
     color: var(--text-tertiary);
-    font-size: 1.2rem;
+    font-size: 1rem;
     transition: transform 0.2s ease;
 }
 
@@ -804,7 +893,7 @@ body {
     background: var(--card-bg);
     color: var(--text-secondary);
     font: inherit;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.8rem;
     font-weight: 800;
 }
@@ -858,7 +947,7 @@ body {
     border-radius: var(--radius-sm);
     border: 1px solid transparent;
     background: transparent;
-    color: #efefef;
+    color: var(--text-primary);
     font-weight: 700;
     text-decoration: none;
     white-space: nowrap;
@@ -888,6 +977,7 @@ body {
 
 .quick-pill-name {
     flex: 1;
+    text-align: left;
     font-size: 0.85rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -912,7 +1002,7 @@ body {
 }
 
 .quick-pill-count {
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     color: var(--game-accent);
     font-size: 0.7rem;
     flex-shrink: 0;
@@ -931,7 +1021,7 @@ body {
     border-bottom: 1px solid var(--border-color);
     padding: 10px 20px;
     font-size: 0.75rem;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
 }
 
 .sub-nav-inner {
@@ -944,20 +1034,88 @@ body {
 }
 
 .t-d {
-    color: #f87171;
+    color: var(--danger);
 }
 
 .t-w {
-    color: #fbbf24;
+    color: var(--weekly);
 }
 
 .t-m {
-    color: #34d399;
+    color: var(--monthly);
 }
 
 .timer-val {
-    color: #fff;
+    color: var(--text-primary);
     font-weight: 500;
+}
+
+/* Reset countdowns at the foot of the desktop sidebar (index.html). On
+   phones the sidebar is the top bar, so this hides and the .sub-nav strip
+   above the checklist shows instead - see the responsive section. */
+.sidebar-timers {
+    display: none;
+    margin: auto 12px 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+}
+
+.sidebar-timers-title {
+    margin: 0 0 8px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+}
+
+.sidebar-timers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+}
+
+.sidebar-timer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.82rem;
+}
+
+.sidebar-timer dt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.sidebar-timer dd {
+    margin: 0;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.timer-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+.timer-dot-d {
+    background: var(--danger);
+}
+
+.timer-dot-w {
+    background: var(--weekly);
+}
+
+.timer-dot-m {
+    background: var(--monthly);
 }
 
 /* --- Main Content --- */
@@ -979,16 +1137,6 @@ body {
     transition: box-shadow 0.25s ease, border-color 0.25s ease;
 }
 
-.game-section::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, var(--game-accent), transparent 85%);
-}
-
 /* Only the game currently selected in the sidebar shows - the pills there
    are the only navigation needed, so there's no reason to also stack every
    game's card and make the page scroll past the ones you're not using. */
@@ -1002,7 +1150,7 @@ body {
 
 .game-header {
     padding: 16px 28px;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--game-accent) 6%, transparent), transparent);
+    background: color-mix(in srgb, var(--game-accent) 7%, transparent);
     border-bottom: 1px solid var(--border-color);
     display: flex;
     align-items: center;
@@ -1013,7 +1161,7 @@ body {
 }
 
 .game-header:hover {
-    background: linear-gradient(180deg, color-mix(in srgb, var(--game-accent) 12%, transparent), transparent);
+    background: color-mix(in srgb, var(--game-accent) 11%, transparent);
 }
 
 .game-title {
@@ -1049,7 +1197,7 @@ body {
 }
 
 .game-progress {
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.8rem;
     font-weight: 700;
     color: var(--game-accent);
@@ -1058,8 +1206,7 @@ body {
 }
 
 .collapse-arrow {
-    display: inline-block;
-    font-size: 0.75rem;
+    font-size: 1rem;
     color: var(--text-tertiary);
     transition: transform 0.25s ease;
 }
@@ -1142,7 +1289,7 @@ body {
     margin-right: 14px;
     padding: 3px 10px;
     border-radius: 999px;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.7rem;
     font-weight: 700;
     white-space: nowrap;
@@ -1176,7 +1323,7 @@ body {
 .gw-widget {
     padding: 16px 22px 20px;
     border-top: 1px solid var(--border-color);
-    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--game-accent) 5%, transparent));
+    background: color-mix(in srgb, var(--game-accent) 4%, transparent);
 }
 
 .gw-header {
@@ -1191,11 +1338,11 @@ body {
     font-weight: 800;
     letter-spacing: 1.5px;
     text-transform: uppercase;
-    color: #e4e4e7;
+    color: var(--text-primary);
 }
 
 .gw-count {
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 800;
     font-size: 0.85rem;
     color: var(--game-accent);
@@ -1255,10 +1402,23 @@ body {
 }
 
 .gw-pip.missed {
-    border-color: #f87171;
-    color: #f87171;
+    border-color: var(--danger);
+    color: var(--danger);
     background: rgba(248, 113, 113, 0.22);
-    font-size: 0.72rem;
+}
+
+.gw-pip .icon {
+    width: 14px;
+    height: 14px;
+    stroke-width: 3;
+}
+
+/* Today's pip: a small filled star. */
+.gw-pip .gw-star {
+    width: 12px;
+    height: 12px;
+    stroke-width: 2;
+    fill: currentColor;
 }
 
 .gw-edit-hint {
@@ -1292,7 +1452,7 @@ body {
 
 .gw-btn-cancel:hover {
     background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    color: var(--text-primary);
 }
 
 .gw-btn-save {
@@ -1311,42 +1471,6 @@ body {
     box-shadow: 0 0 10px color-mix(in srgb, var(--game-accent) 60%, transparent);
 }
 
-.gw-star {
-    width: 10px;
-    height: 10px;
-    flex-shrink: 0;
-    background: currentColor;
-    clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
-}
-
-.gw-x {
-    position: relative;
-    width: 10px;
-    height: 10px;
-    flex-shrink: 0;
-}
-
-.gw-x::before,
-.gw-x::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 100%;
-    height: 2px;
-    background: currentColor;
-    border-radius: 1px;
-    transform-origin: center;
-}
-
-.gw-x::before {
-    transform: translate(-50%, -50%) rotate(45deg);
-}
-
-.gw-x::after {
-    transform: translate(-50%, -50%) rotate(-45deg);
-}
-
 /* Exactly enough undecided days left to still hit 5/7 - every one now matters. */
 .gw-pip-critical {
     animation: gw-flash-critical 1s ease-in-out infinite;
@@ -1358,8 +1482,8 @@ body {
         box-shadow: none;
     }
     50% {
-        border-color: #facc15;
-        color: #facc15;
+        border-color: var(--warning);
+        color: var(--warning);
         box-shadow: 0 0 10px rgba(250, 204, 21, 0.7);
     }
 }
@@ -1377,7 +1501,7 @@ body {
     }
     50% {
         opacity: 0.4;
-        border-color: #f87171;
+        border-color: var(--danger);
     }
 }
 
@@ -1389,11 +1513,11 @@ body {
 }
 
 .gw-warn-critical {
-    color: #facc15;
+    color: var(--warning);
 }
 
 .gw-warn-doomed {
-    color: #f87171;
+    color: var(--danger);
 }
 
 .gw-footer {
@@ -1401,7 +1525,7 @@ body {
     align-items: center;
     justify-content: space-between;
     margin-top: 12px;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.7rem;
     color: var(--text-secondary);
 }
@@ -1443,8 +1567,8 @@ body {
     background: rgba(255, 255, 255, 0.03);
     border-left: 1px solid var(--border-color);
     cursor: pointer;
-    color: #fff;
-    font-size: 0.8rem;
+    color: var(--text-primary);
+    font-size: 1rem;
     transition: background 0.2s ease;
 }
 
@@ -1469,45 +1593,61 @@ body {
     display: block;
 }
 
+/* Custom checkbox. The tick is Lucide's "check" path, dark so it reads on
+   every game's accent colour. */
 .form-check-input {
+    appearance: none;
     width: 18px;
     height: 18px;
-    margin-right: 12px;
+    margin: 0 12px 0 0;
+    border-radius: 5px;
     cursor: pointer;
     background-color: #1a1d21;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 14px;
     border: 1.5px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .form-check-input:checked {
     background-color: var(--game-accent);
     border-color: var(--game-accent);
-    box-shadow: 0 0 10px color-mix(in srgb, var(--game-accent) 55%, transparent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230c0d10' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 
 .form-check-input:focus {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-accent) 30%, transparent);
+    outline: none;
+}
+
+.form-check-input:focus-visible {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-accent) 40%, transparent);
     border-color: var(--game-accent);
+}
+
+/* "(2/4)" after a task with sub-tasks. */
+.task-count {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
 }
 
 .task-label {
     font-size: 0.95rem;
-    color: #efefef;
+    color: var(--text-primary);
     transition: color 0.2s ease;
 }
 
 .strikethrough {
     text-decoration: line-through;
-    color: #52525b !important;
+    color: var(--text-muted) !important;
 }
 
 .toggle-arrow {
     transition: transform 0.3s ease;
-    display: inline-block;
 }
 
-.rotated {
+.toggle-arrow.rotated {
     transform: rotate(180deg);
 }
 
@@ -1520,16 +1660,6 @@ body {
     margin-bottom: 24px;
     overflow: hidden;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-}
-
-.banner-game-card::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, var(--game-accent), transparent 85%);
 }
 
 .banner-card-body {
@@ -1571,7 +1701,7 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.72rem;
     color: var(--game-accent);
     white-space: nowrap;
@@ -1621,7 +1751,7 @@ body {
 }
 
 .banner-char-top .banner-char-icon {
-    border-color: #facc15;
+    border-color: var(--warning);
     box-shadow: 0 0 10px rgba(250, 204, 21, 0.5);
 }
 
@@ -1639,7 +1769,7 @@ body {
 }
 
 .banner-char-top .banner-char-name {
-    color: #facc15;
+    color: var(--warning);
     font-weight: 700;
 }
 
@@ -1654,6 +1784,14 @@ body {
    A row of week columns (Week 1 starts today), a red "Today" line, and
    one bar per event running from its start to its end. The track has a
    minimum width per week, so on narrow screens it scrolls sideways. */
+
+/* A timeline wants width, so unlike the other tabs the Calendar isn't
+   held to the 880px reading width - on a typical desktop all six weeks
+   fit without scrolling. */
+#calendar-view.main-content {
+    max-width: none;
+    padding: 0 24px;
+}
 
 /* A game with only a couple of events otherwise leaves the card tiny
    and the rest of the tab an empty stretch of page. */
@@ -1679,7 +1817,7 @@ body {
     --bar-h: 64px;
     --bar-min: 200px;
     --reward: 40px;
-    --today: #f87171;
+    --today: var(--danger);
     position: relative;
     min-width: calc(var(--weeks) * var(--week-min));
     padding-top: 34px; /* room for the Today label */
@@ -1726,15 +1864,32 @@ body {
 }
 
 .cal-week-dates {
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.72rem;
     font-weight: 500;
-    font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     white-space: nowrap;
 }
 
 /* --- Event rows --- */
+.cal-lanes {
+    position: relative;
+}
+
+/* Week dividers running down behind the bars, one column per week so they
+   line up with the header strip above. */
+.cal-gridlines {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: repeat(var(--weeks), minmax(0, 1fr));
+    pointer-events: none;
+}
+
+.cal-gridlines > span {
+    border-left: 1px solid var(--border-color);
+}
+
 .cal-rows {
     position: relative;
     display: flex;
@@ -1743,10 +1898,6 @@ body {
     margin: 0;
     padding: 4px 0;
     list-style: none;
-    /* Week dividers continue down behind the bars, lined up with the
-       header strip's columns. */
-    background-image: linear-gradient(to right, var(--border-color) 1px, transparent 1px);
-    background-size: calc(100% / var(--weeks)) 100%;
 }
 
 .cal-row {
@@ -1773,9 +1924,7 @@ body {
     overflow: clip;
     container-type: inline-size;
     color: var(--text-primary);
-    background: linear-gradient(90deg,
-        color-mix(in srgb, var(--game-accent) 36%, #0c0d10),
-        color-mix(in srgb, var(--game-accent) 16%, #0c0d10) 70%);
+    background: color-mix(in srgb, var(--game-accent) 24%, #0c0d10);
     border: 1px solid color-mix(in srgb, var(--game-accent) 55%, transparent);
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
 }
@@ -1826,9 +1975,7 @@ body {
    fuller wash of the game's colour than an event's, with a brighter
    edge - the two kinds read apart at a glance. */
 .cal-bar-banner {
-    background: linear-gradient(90deg,
-        color-mix(in srgb, var(--game-accent) 50%, #0c0d10),
-        color-mix(in srgb, var(--game-accent) 26%, #0c0d10) 75%);
+    background: color-mix(in srgb, var(--game-accent) 40%, #0c0d10);
     border-color: color-mix(in srgb, var(--game-accent) 85%, #ffffff);
 }
 
@@ -1919,12 +2066,6 @@ body {
     text-overflow: ellipsis;
 }
 
-/* Countdown and dates are figures, so they get the mono face; a
-   banner's name (.cal-bar-tag) stays in the body font. */
-.cal-bar-meta > span:not(.cal-bar-tag) {
-    font-family: "JetBrains Mono", monospace;
-}
-
 .cal-bar-upcoming .cal-bar-meta {
     color: var(--text-secondary);
 }
@@ -1988,11 +2129,11 @@ body {
     padding: 1px 3px;
     border-radius: 5px 0 9px 0;
     background: rgba(0, 0, 0, 0.8);
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 0.7rem;
     font-weight: 700;
     line-height: 1.2;
-    color: #efefef;
+    color: var(--text-primary);
 }
 
 /* Too narrow for the title and rewards both: the title wins. */
@@ -2044,7 +2185,7 @@ body {
     padding: 3px 10px;
     border-radius: 999px;
     background: #dc2626;
-    color: #ffffff;
+    color: var(--text-primary);
     font-size: 0.75rem;
     font-weight: 800;
     font-variant-numeric: tabular-nums;
@@ -2075,46 +2216,11 @@ body {
     }
 }
 
-/* --- Footer --- */
-footer {
-    flex-shrink: 0;
-    border-top: 1px solid var(--border-color);
-    padding: 14px 20px;
-    color: var(--text-tertiary);
-    font-size: 0.7rem;
-}
-
-.footer-inner {
-    display: grid;
-    grid-template-columns: repeat(4, auto);
-    justify-content: space-between;
-    align-items: center;
-    column-gap: 18px;
-    row-gap: 4px;
-    max-width: var(--content-max-width);
-    margin: 0 auto;
-}
-
-.footer-stat {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.footer-stat-label {
-    color: var(--text-tertiary);
-}
-
-.footer-stat-label::after {
-    content: ":";
-    margin-right: 4px;
-}
-
 .sw-status {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2125,21 +2231,21 @@ footer {
     height: 7px;
     border-radius: 50%;
     flex-shrink: 0;
-    background: #52525b;
+    background: var(--text-muted);
 }
 
 .sw-dot.sw-active {
-    background: #4ade80;
+    background: var(--success);
     box-shadow: 0 0 6px rgba(74, 222, 128, 0.7);
 }
 
 .sw-dot.sw-pending {
-    background: #facc15;
+    background: var(--warning);
     box-shadow: 0 0 6px rgba(250, 204, 21, 0.7);
 }
 
 .sw-dot.sw-off {
-    background: #f87171;
+    background: var(--danger);
 }
 
 .sw-reload-link {
@@ -2198,6 +2304,14 @@ footer {
     .bottom-nav {
         left: var(--sidebar-width);
     }
+
+    .sidebar-timers {
+        display: block;
+    }
+
+    .sub-nav {
+        display: none;
+    }
 }
 
 @media (max-width: 899.98px) {
@@ -2238,7 +2352,6 @@ footer {
     .brand {
         padding: 10px 14px;
     }
-
 
     .quick-pill-icon {
         width: 26px;
@@ -2305,14 +2418,13 @@ footer {
         font-size: 0.72rem;
     }
 
-    footer {
-        padding: 10px 16px;
+    #calendar-view.main-content {
+        padding: 0;
     }
 
-    .footer-inner {
-        grid-template-columns: 1fr 1fr;
-        column-gap: 12px;
-        row-gap: 3px;
-        font-size: 0.7rem;
+    #calendar-view .banner-game-card {
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
     }
 }

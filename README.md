@@ -68,6 +68,11 @@ npm test
 ```
 
 They use Node's built-in test runner, so there's nothing extra to install.
+
+The font (`fonts/`) and icons (`lib/icons.js`, from [Lucide](https://lucide.dev))
+are copied into the repo by `npm run vendor`, so the site needs no CDN and
+works offline. Rerun it after updating `lucide-static` or the font package,
+or after adding an icon name to `scripts/vendor-assets.mjs`.
 `npm install` also turns on a **pre-push hook** (`.githooks/pre-push`) that runs
 the tests and blocks the push if any fail. In an emergency,
 `git push --no-verify` skips it once.
