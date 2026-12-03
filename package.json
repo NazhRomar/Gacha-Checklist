@@ -1,7 +1,7 @@
 {
     "name": "gacha-checklist",
     "private": true,
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Gacha Checklist - PWA (GitHub Pages) + Android app (Capacitor) from one codebase.",
     "type": "module",
     "scripts": {
