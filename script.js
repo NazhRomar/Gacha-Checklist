@@ -1,14 +1,37 @@
 import { games } from './data.js';
+import { getReset, gameDay, mondayIndex, DAY_MS } from './lib/time.js';
+import {
+    defaultHiddenIds, taskCounts as taskCountsFor, dailyProgressPct as dailyProgressPctFor,
+    toggleHidden, setListVisible, resetGameItems, listIds, taskLabel, TYPE_KEYS,
+} from './lib/items.js';
+import {
+    migratePushCfg, buildOccurrences, validateReminder, describeReminder, customReminder,
+    newReminderId, MAX_CUSTOM_REMINDERS, DAY_NAMES, NUDGE_THRESHOLD_PCT,
+} from './lib/reminders.js';
 
-if ("serviceWorker" in navigator) {
+// True inside the Android app (Capacitor), false on the website. The app
+// bundles its files locally, so it skips the service worker, and it uses
+// on-device notifications instead of Web Push (see "Native notifications").
+const IS_NATIVE_APP = !!window.Capacitor?.isNativePlatform?.();
+
+// The offline/app status line lives on Settings > General, which is rebuilt
+// on every render - so the latest text is kept here and re-rendered with it.
+let swStatusHtml = `<span class="sw-dot sw-pending"></span>Checking offline mode&hellip;`;
+
+function setSwStatus(html) {
+    swStatusHtml = html;
+    const el = document.getElementById("sw-status");
+    if (el) el.innerHTML = html;
+}
+
+if (IS_NATIVE_APP) {
+    setSwStatus(`<span class="sw-dot sw-active"></span>Android app &mdash; works offline`);
+} else if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").then(initSwStatus);
     });
 } else {
-    window.addEventListener("DOMContentLoaded", () => {
-        const el = document.getElementById("sw-status");
-        if (el) el.innerHTML = `<span class="sw-dot sw-off"></span>Offline mode not supported`;
-    });
+    setSwStatus(`<span class="sw-dot sw-off"></span>Offline mode not supported`);
 }
 
 async function currentCacheVersion() {
@@ -22,16 +45,13 @@ async function currentCacheVersion() {
 }
 
 async function initSwStatus() {
-    const el = document.getElementById("sw-status");
-    if (!el) return;
-
     const paint = async () => {
         const version = await currentCacheVersion();
         if (navigator.serviceWorker.controller) {
-            el.innerHTML = `<span class="sw-dot sw-active"></span>Offline ready (${version})`;
+            setSwStatus(`<span class="sw-dot sw-active"></span>Offline ready (${version})`);
         } else {
             // Registered but not yet controlling this page (first-ever load).
-            el.innerHTML = `<span class="sw-dot sw-pending"></span>Offline mode starting&hellip; (${version})`;
+            setSwStatus(`<span class="sw-dot sw-pending"></span>Offline mode starting&hellip; (${version})`);
         }
     };
 
@@ -46,7 +66,7 @@ async function initSwStatus() {
         refreshed = true;
         paint().then(async () => {
             const version = await currentCacheVersion();
-            el.innerHTML = `<span class="sw-dot sw-active"></span>Updated to ${version} &mdash; <a href="#" class="sw-reload-link" onclick="location.reload();return false;">reload to apply</a>`;
+            setSwStatus(`<span class="sw-dot sw-active"></span>Updated to ${version} &mdash; <a href="#" class="sw-reload-link" onclick="location.reload();return false;">reload to apply</a>`);
         });
     });
 }
@@ -60,26 +80,6 @@ if (navigator.storage && navigator.storage.persist) {
 
 const STORAGE_KEY = "gacha_pwa_v1";
 
-const TASK_LIST_TYPES = [["daily", "d"], ["weekly", "w"], ["monthly", "m"], ["abyss", "a"]];
-
-// Walks every task across every game/list, calling cb(game, type, index, task)
-// for the ones flagged `optional: true` in data.js.
-function forEachOptionalTask(cb) {
-    games.forEach(g => {
-        TASK_LIST_TYPES.forEach(([key, type]) => {
-            (g[key] || []).forEach((t, i) => {
-                if (typeof t === "object" && t.optional) cb(g, type, i, t);
-            });
-        });
-    });
-}
-
-function defaultHiddenIds() {
-    const ids = [];
-    forEachOptionalTask((g, type, i) => ids.push(`${g.id}-${type}-${i}`));
-    return ids;
-}
-
 // Defaults for every field state can hold. Loading merges saved data OVER
 // this, field by field, so a save from an older version of the app (missing
 // newer fields) still ends up with valid defaults instead of `undefined` -
@@ -88,7 +88,7 @@ const DEFAULT_STATE = {
     checked: {},
     // Optional items are opt-in: a brand-new install starts with them all
     // hidden so the checklist isn't cluttered by default.
-    hidden: defaultHiddenIds(),
+    hidden: defaultHiddenIds(games),
     menus: [],
     collapsed: [],
     hideMonthly: false,
@@ -165,7 +165,11 @@ function syncEndpoint(cfg) {
 let syncBusy = false;
 let syncPushTimer = null;
 
+// Like swStatusHtml: kept here because Settings > Sync re-renders often.
+let syncStatusHtml = `<span class="sw-dot sw-off"></span>Sync off`;
+
 function setSyncStatus(html) {
+    syncStatusHtml = html;
     const el = document.getElementById("sync-status");
     if (el) el.innerHTML = html;
 }
@@ -236,6 +240,8 @@ async function syncPull() {
             state = normalizeState({ ...DEFAULT_STATE, ...remote });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
             buildDashboard();
+            // Progress may have changed on another device - keep nudges accurate.
+            schedulePushProgressUpdate();
         }
         cfg.lastSyncedAt = Date.now();
         cfg.lastError = null;
@@ -247,23 +253,63 @@ async function syncPull() {
     renderSyncStatus();
 }
 
-window.setupSync = () => {
-    const cfg = loadSyncCfg();
-    const url = prompt("Cloudflare Worker URL (see sync-worker/README.md to deploy one):", cfg.workerUrl || "");
-    if (url === null) return;
-    const pin = prompt("Sync PIN - use the same one on every device (6+ characters):", cfg.pin || "");
-    if (pin === null) return;
-    saveSyncCfg({ workerUrl: url.trim().replace(/\/+$/, ""), pin: pin.trim(), enabled: true, lastSyncedAt: null, lastError: null });
-    updateMenu();
+// Same rule as PIN_RE in sync-worker/worker.js.
+const SYNC_PIN_RE = /^[A-Za-z0-9_-]{6,64}$/;
+
+function normalizeWorkerUrl(url) {
+    return (url || "").trim().replace(/\/+$/, "");
+}
+
+function workerUrlError(url) {
+    if (!url) return "Enter your Worker's URL.";
+    if (!/^https?:\/\/[^\s/]+/i.test(url)) return "The Worker URL should start with https://";
+    return null;
+}
+
+// Settings > Sync's form: reads what was typed (settingsDraft), validates,
+// then turns sync on - replaces the old pair of prompt() dialogs.
+window.saveSyncSettings = () => {
+    const url = normalizeWorkerUrl(settingsDraft.workerUrl);
+    const pin = (settingsDraft.pin || "").trim();
+    const error = workerUrlError(url)
+        || (SYNC_PIN_RE.test(pin) ? null : "The PIN needs 6+ characters: letters, numbers, - or _.");
+    if (error) {
+        showSettingsNotice(error, "error");
+        return;
+    }
+    saveSyncCfg({ workerUrl: url, pin, enabled: true, lastSyncedAt: null, lastError: null });
+    syncEditing = false;
+    settingsDraft.pin = "";
+    showSettingsNotice("Sync is on. Use the same Worker URL and PIN on your other devices.", "ok");
     syncTick();
+};
+
+window.editSyncSettings = () => {
+    const cfg = loadSyncCfg();
+    settingsDraft.workerUrl = cfg.workerUrl || "";
+    settingsDraft.pin = cfg.pin || "";
+    syncEditing = true;
+    updateMenu();
+};
+
+window.cancelSyncEdit = () => {
+    syncEditing = false;
+    settingsDraft.pin = "";
+    updateMenu();
+};
+
+window.toggleShowPin = () => {
+    showPin = !showPin;
+    updateMenu();
 };
 
 window.disableSync = () => {
     const cfg = loadSyncCfg();
     cfg.enabled = false;
     saveSyncCfg(cfg);
-    updateMenu();
+    syncEditing = false;
     renderSyncStatus();
+    updateMenu();
 };
 
 window.syncNow = () => {
@@ -296,24 +342,35 @@ function startSyncLoop() {
     setInterval(renderSyncStatus, 5000);
 }
 
-// --- Push notifications (optional, via the same Cloudflare Worker as Sync) ---
-// A push subscription is per-browser and non-transferable, unlike Sync's
-// PIN (which is deliberately shared across a user's devices) - so this
-// gets its own random device id instead of reusing the PIN, and works
-// whether or not Sync itself is turned on. It does still reuse Sync's
-// `workerUrl` (same Worker, different route), prompting for one the first
-// time if Sync was never set up.
+// --- Notifications (reminders) ---
+// The settings (lib/reminders.js) are per-device: one reset reminder each
+// for daily/weekly/monthly, plus any number of custom reminders. Both
+// platforms turn them into the same list of occurrences with
+// buildOccurrences():
+//   - Website: Web Push via the same Cloudflare Worker as Sync. The next
+//     WEB_DAYS_AHEAD days of occurrences are sent to the Worker, which sends
+//     each one when it's due (checking "only if unfinished" at that moment).
+//     A push subscription is per-browser, so it gets its own random device
+//     id rather than the shared Sync PIN, and works without Sync turned on.
+//   - Android app: scheduled on the phone (see "Native notifications").
 const PUSH_CFG_KEY = "gacha_push_cfg";
+const WEB_DAYS_AHEAD = 14;
 // Public VAPID key - safe to ship client-side (see sync-worker/README.md
 // for how this pairs with the Worker's private half).
 const VAPID_PUBLIC_KEY = "BFVO-gPPY_TAjY7CBfd_-ILyaSM2XkJswdn60yIGkjRO2FcvMvC_wW9CGoBoBwpccHZXbf1ixq9_Tx-pkfcjuuU";
 
+// Always returns the current (v2) shape, migrating an older saved config
+// in place the first time it's read.
 function loadPushCfg() {
+    let raw = {};
     try {
-        return JSON.parse(localStorage.getItem(PUSH_CFG_KEY)) || {};
+        raw = JSON.parse(localStorage.getItem(PUSH_CFG_KEY)) || {};
     } catch (e) {
-        return {};
+        raw = {};
     }
+    const cfg = migratePushCfg(raw);
+    if (raw.version !== cfg.version) savePushCfg(cfg);
+    return cfg;
 }
 
 function savePushCfg(cfg) {
@@ -324,57 +381,25 @@ function pushEndpoint(deviceId) {
     return `${loadSyncCfg().workerUrl}/push/${encodeURIComponent(deviceId)}`;
 }
 
-function getWorkerUrl() {
-    const syncCfg = loadSyncCfg();
-    if (syncCfg.workerUrl) return syncCfg.workerUrl;
-    const url = prompt("Cloudflare Worker URL (see sync-worker/README.md to deploy one):", "");
-    if (!url) return null;
-    const trimmed = url.trim().replace(/\/+$/, "");
-    saveSyncCfg({ ...syncCfg, workerUrl: trimmed });
-    return trimmed;
-}
-
-// "17:00" -> the next absolute timestamp that time occurs at in local time
-// (today if still ahead of `now`, otherwise tomorrow) - the same trick
-// getReset() uses for daily/weekly/monthly boundaries, generalized to an
-// arbitrary time of day so the Worker never has to do timezone math itself.
-function resolveCheckpoint(hhmm, now = new Date()) {
-    const [h, m] = hhmm.split(":").map(Number);
-    const d = new Date(now);
-    d.setHours(h, m, 0, 0);
-    if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
-    return d.getTime();
-}
-
-// Sums done/total across all games' *daily* tasks only (same hidden-task
-// exclusion taskCounts() uses for its per-game count) - what the
-// low-progress nudge checks against.
+// Sums done/total across shown games' visible *daily* tasks - what the
+// "only if dailies unfinished" reminders check against.
 function dailyProgressPct() {
-    let done = 0, total = 0;
-    games.forEach(g => {
-        g.daily.forEach((t, i) => {
-            const id = `${g.id}-d-${i}`;
-            if (state.hidden.includes(id)) return;
-            total++;
-            if (state.checked[id]) done++;
-        });
-    });
-    return total === 0 ? 100 : Math.round((done / total) * 100);
+    return dailyProgressPctFor(games, state);
 }
 
 let pushUpdateTimer = null;
 
+// Sends this device's upcoming reminders to the Worker (website), or
+// reschedules them on the phone (app).
 async function pushSubscribeUpdate(overrides = {}) {
+    if (IS_NATIVE_APP) return scheduleNativeNotifications();
     const cfg = loadPushCfg();
     if (!cfg.deviceId || !cfg.subscribed) return;
     const workerUrl = loadSyncCfg().workerUrl;
     if (!workerUrl) return;
 
-    const now = new Date();
     const body = {
-        prefs: cfg.prefs,
-        resetAt: { daily: getReset("d"), weekly: getReset("w"), monthly: getReset("m") },
-        checkpoints: (cfg.checkpoints || []).map(t => ({ time: t, at: resolveCheckpoint(t, now) })),
+        occurrences: buildOccurrences(cfg, { days: WEB_DAYS_AHEAD, evaluateCondition: false }),
         dailyProgressPct: dailyProgressPct(),
         ...overrides,
     };
@@ -406,73 +431,63 @@ function urlBase64ToUint8Array(base64) {
 }
 
 window.enablePushNotifications = async () => {
+    if (IS_NATIVE_APP) return enableNativeNotifications();
     if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-        alert("Push notifications aren't supported in this browser.");
+        showSettingsNotice("This browser doesn't support notifications. Try Chrome, Edge or Firefox, or the Android app.", "error");
         return;
     }
-    const workerUrl = getWorkerUrl();
-    if (!workerUrl) return;
+
+    // The website's notifications are sent by your Worker - reuse Sync's
+    // URL, or take the one typed into the Notifications tab.
+    const syncCfg = loadSyncCfg();
+    let workerUrl = syncCfg.workerUrl;
+    if (!workerUrl) {
+        workerUrl = normalizeWorkerUrl(settingsDraft.workerUrl);
+        const error = workerUrlError(workerUrl);
+        if (error) {
+            showSettingsNotice(error, "error");
+            return;
+        }
+        saveSyncCfg({ ...syncCfg, workerUrl });
+    }
 
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
-        updateMenu();
+        showSettingsNotice(permission === "denied"
+            ? "Notifications are blocked for this site. Allow them in your browser's site settings, then try again."
+            : "Notifications weren't allowed.", "error");
         return;
     }
 
-    const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-    });
+    let subscription;
+    try {
+        const registration = await navigator.serviceWorker.ready;
+        subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+        });
+    } catch (e) {
+        showSettingsNotice("Couldn't set up notifications in this browser. Try reloading the page.", "error");
+        return;
+    }
 
     const cfg = loadPushCfg();
     cfg.deviceId = cfg.deviceId || crypto.randomUUID();
     cfg.subscribed = true;
-    cfg.prefs = cfg.prefs || { daily: true, weekly: true, monthly: true, nudges: false };
-    cfg.checkpoints = cfg.checkpoints && cfg.checkpoints.length ? cfg.checkpoints : ["17:00", "20:00"];
     savePushCfg(cfg);
 
     await pushSubscribeUpdate({ subscription: subscription.toJSON() });
-    updateMenu();
-};
-
-window.togglePushPref = (type) => {
-    const cfg = loadPushCfg();
-    cfg.prefs[type] = !cfg.prefs[type];
-    if (type === "nudges" && cfg.prefs.nudges && (!cfg.checkpoints || cfg.checkpoints.length === 0)) {
-        cfg.checkpoints = ["17:00", "20:00"];
-    }
-    savePushCfg(cfg);
-    pushSubscribeUpdate();
-    updateMenu();
-};
-
-window.addPushCheckpoint = () => {
-    const input = prompt("Check-in time (24h, HH:MM, your local time):", "17:00");
-    if (input === null) return;
-    const trimmed = input.trim();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
-        alert("Please enter a time as HH:MM, 24-hour (e.g. 17:00).");
-        return;
-    }
-    const cfg = loadPushCfg();
-    cfg.checkpoints = cfg.checkpoints || [];
-    if (!cfg.checkpoints.includes(trimmed)) cfg.checkpoints.push(trimmed);
-    savePushCfg(cfg);
-    pushSubscribeUpdate();
-    updateMenu();
-};
-
-window.removePushCheckpoint = (time) => {
-    const cfg = loadPushCfg();
-    cfg.checkpoints = (cfg.checkpoints || []).filter(t => t !== time);
-    savePushCfg(cfg);
-    pushSubscribeUpdate();
-    updateMenu();
+    showSettingsNotice("Notifications are on.", "ok");
 };
 
 window.disablePushNotifications = async () => {
     const cfg = loadPushCfg();
+    if (IS_NATIVE_APP) {
+        savePushCfg({ ...cfg, subscribed: false });
+        await scheduleNativeNotifications(); // not subscribed -> just cancels everything pending
+        updateMenu();
+        return;
+    }
     try {
         const registration = await navigator.serviceWorker.ready;
         const subscription = await registration.pushManager.getSubscription();
@@ -488,11 +503,156 @@ window.disablePushNotifications = async () => {
     updateMenu();
 };
 
-// Called once per app load (getReset()/resolveCheckpoint() are always
-// forward-looking, so a value that's a few hours stale from the last
-// session is still correct until it actually fires).
+// --- Reminder editing (Settings > Notifications) ---
+
+// Applies `change(reminder)` to one reminder, refuses it (with a message)
+// if the result isn't valid, then saves and reschedules.
+function editReminder(id, change) {
+    const cfg = loadPushCfg();
+    const idx = cfg.reminders.findIndex(r => r.id === id);
+    if (idx === -1) return;
+    const next = { ...cfg.reminders[idx] };
+    change(next);
+    const error = validateReminder(next);
+    if (error) {
+        showSettingsNotice(error, "error");
+        return;
+    }
+    cfg.reminders[idx] = next;
+    savePushCfg(cfg);
+    clearSettingsError();
+    pushSubscribeUpdate();
+    updateMenu();
+}
+
+window.toggleReminder = (id) => editReminder(id, r => { r.enabled = !r.enabled; });
+
+window.setReminderField = (id, field, value) => editReminder(id, r => {
+    r[field] = field === "label" ? String(value).slice(0, 60) : value;
+});
+
+// Reset reminders: "reset" (at the 4am reset) or a set "HH:MM".
+window.setResetReminderAt = (id, value) => editReminder(id, r => { r.at = value; });
+
+window.toggleReminderDay = (id, day) => editReminder(id, r => {
+    r.days = r.days.includes(day) ? r.days.filter(d => d !== day) : [...r.days, day].sort((a, b) => a - b);
+});
+
+window.addReminder = () => {
+    const cfg = loadPushCfg();
+    const custom = cfg.reminders.filter(r => r.kind === "custom");
+    if (custom.length >= MAX_CUSTOM_REMINDERS) {
+        showSettingsNotice(`You can have up to ${MAX_CUSTOM_REMINDERS} reminders.`, "error");
+        return;
+    }
+    const reminder = customReminder(newReminderId(cfg.reminders));
+    cfg.reminders.push(reminder);
+    savePushCfg(cfg);
+    clearSettingsError();
+    expandedReminder = reminder.id;
+    pushSubscribeUpdate();
+    updateMenu();
+};
+
+window.deleteReminder = (id) => {
+    const cfg = loadPushCfg();
+    cfg.reminders = cfg.reminders.filter(r => r.id !== id || r.kind !== "custom");
+    savePushCfg(cfg);
+    clearSettingsError();
+    if (expandedReminder === id) expandedReminder = null;
+    pushSubscribeUpdate();
+    updateMenu();
+};
+
+window.expandReminder = (id) => {
+    expandedReminder = expandedReminder === id ? null : id;
+    updateMenu();
+};
+
+// Called once per app load: the schedule is always built forward from
+// "now", so refreshing it on each visit keeps it topped up.
 function refreshPushSchedule() {
     if (loadPushCfg().subscribed) pushSubscribeUpdate();
+}
+
+// --- Native notifications (Android app only) ---
+// Android's WebView has no Web Push, so inside the app reminders are
+// scheduled on the phone itself with Capacitor's LocalNotifications
+// plugin - same settings, no Worker involved.
+//
+// "Only if unfinished" reminders can't check progress at the moment they
+// fire, so buildOccurrences(evaluateCondition: true) keeps them for days
+// that haven't started yet (progress will be 0 after that day's reset), and
+// for today only while progress is still under the threshold - and the
+// whole schedule is rebuilt whenever progress changes or a sync pulls in
+// newer data. Progress made on another device only counts once this app
+// has pulled it.
+//
+// If the app isn't opened for NATIVE_DAYS_AHEAD days, reminders run out
+// until the next time it is.
+const NATIVE_DAYS_AHEAD = 30;
+const NATIVE_CHANNEL_ID = "reminders";
+
+const LocalNotifications = IS_NATIVE_APP ? window.Capacitor.registerPlugin("LocalNotifications") : null;
+
+async function enableNativeNotifications() {
+    const perm = await LocalNotifications.requestPermissions();
+    if (perm.display !== "granted") {
+        showSettingsNotice("Notifications are turned off for Gacha Checklist. Turn them on in Android Settings › Apps › Gacha Checklist › Notifications, then try again.", "error");
+        return;
+    }
+    await LocalNotifications.createChannel({
+        id: NATIVE_CHANNEL_ID,
+        name: "Reminders",
+        description: "Reset reminders and your own reminders",
+        importance: 4,
+    });
+
+    const cfg = loadPushCfg();
+    cfg.subscribed = true;
+    savePushCfg(cfg);
+
+    await scheduleNativeNotifications();
+    showSettingsNotice("Notifications are on.", "ok");
+}
+
+// Serialized so overlapping calls (a save + a sync pull) can't interleave
+// their cancel/schedule steps and leave duplicates behind.
+let nativeScheduleChain = Promise.resolve();
+
+function scheduleNativeNotifications() {
+    if (!IS_NATIVE_APP) return Promise.resolve();
+    nativeScheduleChain = nativeScheduleChain.then(async () => {
+        const { notifications: pending } = await LocalNotifications.getPending();
+        if (pending.length) {
+            await LocalNotifications.cancel({ notifications: pending.map(n => ({ id: n.id })) });
+        }
+        const cfg = loadPushCfg();
+        if (!cfg.subscribed) return;
+        const items = buildOccurrences(cfg, {
+            days: NATIVE_DAYS_AHEAD,
+            progressPct: dailyProgressPct(),
+            evaluateCondition: true,
+        });
+        if (!items.length) return;
+        // Android 14+ denies exact alarms by default, and asking for one makes
+        // the plugin open the "Alarms & reminders" settings screen - on every
+        // reschedule, i.e. every checkbox tick. So only use exact alarms if
+        // they're already allowed; otherwise inexact (may fire a few minutes
+        // late, fine for a reminder).
+        const exact = (await LocalNotifications.checkExactNotificationSetting()).exact_alarm === "granted";
+        await LocalNotifications.schedule({
+            notifications: items.map((item, i) => ({
+                id: i + 1,
+                title: item.title,
+                body: item.body,
+                channelId: NATIVE_CHANNEL_ID,
+                isExactNotification: exact,
+                schedule: { at: new Date(item.at), allowWhileIdle: true },
+            })),
+        });
+    }).catch((e) => console.error("Couldn't schedule notifications", e));
+    return nativeScheduleChain;
 }
 
 // --- Live Banners (optional, via a public fan-maintained HoYoverse API) ---
@@ -809,54 +969,165 @@ async function renderBannersView() {
 
 const calendarDate = (ts) => new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+// --- Calendar tab: a week timeline ---
+// Week 1 starts today (local midnight) and each event is a bar from its
+// start to its end, clipped at the edges of the visible weeks. The track
+// is wider than a phone screen, so it scrolls sideways; each bar's text
+// sticks to the left edge while scrolling so a long bar stays readable.
+const CALENDAR_MAX_WEEKS = 6;
+const CALENDAR_MIN_WEEKS = 2;
+
+// Rewards beyond what fits on the bar's single row are hidden by the
+// row's own overflow (see .cal-rewards), so this is only a sanity cap.
+const CALENDAR_REWARD_CAP = 8;
+
+function calendarRange(events) {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const startMs = start.getTime();
+    const lastEnd = Math.max(startMs, ...events.map(e => e.endTime));
+    const weeks = Math.min(CALENDAR_MAX_WEEKS, Math.max(CALENDAR_MIN_WEEKS, Math.ceil((lastEnd - startMs) / WEEK_MS)));
+    // Weeks are built by date (not by adding WEEK_MS) so a DST change
+    // inside the range doesn't shift later weeks by an hour.
+    const weekStarts = Array.from({ length: weeks + 1 }, (_, i) => {
+        const d = new Date(start);
+        d.setDate(d.getDate() + i * 7);
+        return d.getTime();
+    });
+    return { start: startMs, end: weekStarts[weeks], weeks, weekStarts };
+}
+
+// Position within the range as a percentage, clamped to its edges.
+function calendarPct(range, ts) {
+    const pct = ((ts - range.start) / (range.end - range.start)) * 100;
+    return Math.min(100, Math.max(0, pct));
+}
+
 function calendarEventStatus(e) {
     const now = Date.now();
-    if (now < e.startTime) return { state: "upcoming", text: bannerCountdown(e.startTime) };
-    if (now <= e.endTime) return { state: "live", text: bannerCountdown(e.endTime) };
-    return { state: "ended", text: "Ended" };
+    if (now < e.startTime) return { state: "upcoming", text: `Starts in ${bannerCountdown(e.startTime)}` };
+    return { state: "live", text: `${bannerCountdown(e.endTime)} left` };
 }
 
-// Capped to roughly what fits in the single row the card reserves for
-// them (see .event-reward-row) - the special reward (usually Primogems)
-// always leads since it's the one worth actually noticing.
-const CALENDAR_REWARD_CAP = 5;
-
-// Always renders the row, even with zero rewards (ZZZ's events carry no
-// reward data at all) - the card reserves this space regardless, so an
-// empty row here just means that space stays blank instead of the card
-// itself changing shape.
-function renderRewardChips(e) {
-    const items = [...(e.specialReward ? [e.specialReward] : []), ...(e.rewards || [])];
-    const shown = items.slice(0, CALENDAR_REWARD_CAP);
-    const overflow = items.length - shown.length;
-    const chips = shown.map(r => `
-        <span class="event-reward-chip" title="${r.name}${r.amount ? ` x${r.amount}` : ""}">
-            <img src="${r.icon}" alt="${r.name}" loading="lazy">
-            ${r.amount ? `<span class="event-reward-amount">${r.amount}</span>` : ""}
-        </span>`).join("");
-    const more = overflow > 0 ? `<span class="event-reward-chip event-reward-more">+${overflow}</span>` : "";
-
-    return `<div class="event-reward-row">${chips}${more}</div>`;
+// Both banners and events become the same "entry" shape for the bars:
+// a title, an optional tag (the banner's name), left-side art (an event's
+// image as a silhouette, or a banner's featured portraits) and a row of
+// icons on the right (an event's rewards, or a banner's other rate-ups).
+function calendarEntryFromEvent(e) {
+    return {
+        kind: "event",
+        name: e.name,
+        startTime: e.startTime,
+        endTime: e.endTime,
+        imageUrl: e.imageUrl,
+        portraits: [],
+        icons: [...(e.specialReward ? [e.specialReward] : []), ...(e.rewards || [])],
+        iconsLabel: "Rewards",
+    };
 }
 
-function renderEventCard(e) {
-    const status = calendarEventStatus(e);
-    const image = e.imageUrl
-        ? `<div class="event-card-image" style="background-image: url('${e.imageUrl}')"></div>`
+function calendarEntryFromBanner(b) {
+    const featured = b.items.filter(x => x.top);
+    return {
+        kind: "banner",
+        name: featured.map(x => x.name).join(" / ") || b.label,
+        tag: featured.length ? b.label : "",
+        startTime: b.startTime,
+        endTime: b.endTime,
+        imageUrl: "",
+        portraits: featured.slice(0, 3),
+        icons: b.items.filter(x => !x.top),
+        iconsLabel: "Also featured",
+    };
+}
+
+function renderCalendarIcons(entry) {
+    const items = entry.icons.slice(0, CALENDAR_REWARD_CAP);
+    if (!items.length) return "";
+    const chips = items.map(r => {
+        const label = escapeHtml(`${r.name}${r.amount ? ` x${r.amount}` : ""}`);
+        return `<li class="cal-reward" title="${label}">
+            <img src="${escapeHtml(r.icon)}" alt="${label}" loading="lazy">
+            ${r.amount ? `<span class="cal-reward-amount" aria-hidden="true">${r.amount}</span>` : ""}
+        </li>`;
+    }).join("");
+    return `<ul class="cal-rewards" aria-label="${entry.iconsLabel}">${chips}</ul>`;
+}
+
+function renderCalendarPortraits(entry) {
+    if (!entry.portraits.length) return "";
+    const faces = entry.portraits.map(p =>
+        `<img class="cal-portrait" src="${escapeHtml(p.icon)}" alt="" loading="lazy">`).join("");
+    return `<span class="cal-portraits" aria-hidden="true">${faces}</span>`;
+}
+
+function renderCalendarBar(entry, range) {
+    const status = calendarEventStatus(entry);
+    const left = calendarPct(range, entry.startTime);
+    const right = calendarPct(range, entry.endTime);
+    const classes = [
+        "cal-bar",
+        `cal-bar-${entry.kind}`,
+        `cal-bar-${status.state}`,
+        entry.startTime < range.start ? "cal-bar-cont-left" : "",
+        entry.endTime > range.end ? "cal-bar-cont-right" : "",
+    ].filter(Boolean).join(" ");
+    const art = entry.imageUrl
+        ? `<span class="cal-bar-art" aria-hidden="true" style="background-image: url('${escapeHtml(entry.imageUrl)}')"></span>`
         : "";
 
     return `
-    <div class="event-card">
-        ${image}
-        <div class="event-card-body">
-            <div class="event-card-top-group">
-                <div class="event-card-top">
-                    <h3 class="event-card-name">${e.name}</h3>
-                    <span class="event-card-pill event-card-pill-${status.state}">${statusIcon(status.state)}${status.text}</span>
+    <li class="cal-row">
+        <div class="${classes}" style="--from: ${left}%; --to: ${right}%">
+            ${art}
+            <div class="cal-bar-lead">
+                ${renderCalendarPortraits(entry)}
+                <div class="cal-bar-text">
+                    <h3 class="cal-bar-name">${escapeHtml(entry.name)}</h3>
+                    <span class="cal-bar-meta">
+                        ${entry.tag ? `<span class="cal-bar-tag">${escapeHtml(entry.tag)}</span>` : ""}
+                        ${statusIcon(status.state)}
+                        <span>${status.text}</span>
+                        <span class="cal-bar-dates">${calendarDate(entry.startTime)} &ndash; ${calendarDate(entry.endTime)}</span>
+                    </span>
                 </div>
-                <div class="event-card-dates">${calendarDate(e.startTime)} &ndash; ${calendarDate(e.endTime)}</div>
             </div>
-            ${renderRewardChips(e)}
+            ${renderCalendarIcons(entry)}
+        </div>
+    </li>`;
+}
+
+function renderCalendarTimeline(result) {
+    const byDate = (a, b) => a.startTime - b.startTime || a.endTime - b.endTime;
+    // Banners first (they're what most people check the calendar for),
+    // then events, each in date order.
+    const entries = [
+        ...(result.banners || []).map(calendarEntryFromBanner).sort(byDate),
+        ...(result.events || []).map(calendarEntryFromEvent).sort(byDate),
+    ];
+    const range = calendarRange(entries);
+    const now = Date.now();
+    const visible = entries.filter(e => e.endTime > now && e.startTime < range.end);
+    if (!visible.length) return `<div class="banner-empty">Nothing on in the next few weeks.</div>`;
+
+    const short = (ts) => new Date(ts).toLocaleDateString("en-US", { month: "numeric", day: "numeric" });
+    const weekHeads = range.weekStarts.slice(0, range.weeks).map((ws, i) => {
+        const lastDay = range.weekStarts[i + 1] - DAY_MS;
+        return `<li class="cal-week ${i === 0 ? "cal-week-current" : ""}">
+            <span class="cal-week-name">Week ${i + 1}</span>
+            <span class="cal-week-dates">${short(ws)} &ndash; ${short(lastDay)}</span>
+        </li>`;
+    }).join("");
+    const todayLabel = new Date(now).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
+
+    return `
+    <div class="cal-scroll">
+        <div class="cal-track" style="--weeks: ${range.weeks}">
+            <ol class="cal-weeks" aria-label="Weeks">${weekHeads}</ol>
+            <div class="cal-today" style="--at: ${calendarPct(range, now)}%" aria-hidden="true">
+                <span class="cal-today-label">Today ${todayLabel}</span>
+            </div>
+            <ol class="cal-rows" aria-label="Banners and events">${visible.map(e => renderCalendarBar(e, range)).join("")}</ol>
         </div>
     </div>`;
 }
@@ -867,11 +1138,10 @@ function renderCalendarCard(target, result) {
         body = `<div class="banner-empty">Couldn&rsquo;t load calendar &mdash; try again later.</div>`;
     } else if (result.loading) {
         body = `<div class="banner-empty">Loading&hellip;</div>`;
-    } else if (!result.events || result.events.length === 0) {
-        body = `<div class="banner-empty">No active events right now.</div>`;
+    } else if (!(result.events || []).length && !(result.banners || []).length) {
+        body = `<div class="banner-empty">Nothing on right now.</div>`;
     } else {
-        const sorted = [...result.events].sort((a, b) => a.startTime - b.startTime);
-        body = `<div class="event-cards">${sorted.map(renderEventCard).join("")}</div>`;
+        body = renderCalendarTimeline(result);
     }
 
     return `
@@ -879,7 +1149,7 @@ function renderCalendarCard(target, result) {
         <div class="game-header">
             <h2 class="game-title">${target.name}</h2>
         </div>
-        <div class="banner-card-body">${body}</div>
+        <div class="banner-card-body cal-body">${body}</div>
     </div>`;
 }
 
@@ -1002,30 +1272,32 @@ const ZZZ_ERRANDS_TASK = ZZZ.daily[ZZZ_ERRANDS_IDX];
 const ZZZ_ERRANDS_LOGIN_SUB_IDX = ZZZ_ERRANDS_TASK.sub.findIndex(s => s === "Login");
 const ZZZ_ERRANDS_LOGIN_ID = `${ZZZ_ERRANDS_ID}-s-${ZZZ_ERRANDS_LOGIN_SUB_IDX}`;
 
-const mondayIndex = (date) => (date.getDay() + 6) % 7;
 const emptyWeek = () => [null, null, null, null, null, null, null];
 
-// The daily checklist (and its reset) is anchored to 4am, not midnight - see
-// getReset("d"). Between midnight and 4am, the calendar date has already
-// advanced but the game day (and its commissions/resin checkboxes) hasn't
-// reset yet, so "today" for weekly-streak purposes must use the same 4am
-// boundary - otherwise the pip for the new calendar day briefly inherits
-// yesterday's already-checked commissions/resin as a false "done".
-function gameDay(date = new Date()) {
-    const d = new Date(date);
-    if (d.getHours() < 4) d.setDate(d.getDate() - 1);
-    return d;
-}
+// Note: "today" for the weekly streak is gameDay() (lib/time.js), not the
+// calendar date - between midnight and 4am the game day hasn't reset yet, so
+// the calendar date would briefly inherit yesterday's commissions/resin.
 
-// Transient (not persisted) weekly-progress edit session, entered from the
-// hamburger menu. A draft copy is edited in place and only written back to
+// Transient (not persisted) weekly-progress edit session, entered from
+// Settings. A draft copy is edited in place and only written back to
 // `state` on Save; Cancel just throws it away.
 let gwEditing = false;
 let gwDraft = null;
 
-// Which section of the hamburger menu is showing - kept outside updateMenu()
-// so it survives the innerHTML rebuild that happens on every re-render.
-let menuTab = "display";
+// Settings page UI state - kept outside updateMenu() so it survives the
+// innerHTML rebuild that happens on every re-render. Not synced.
+let settingsTab = "general";
+let itemsGame = null;            // which game Settings > Items is showing
+let expandedReminder = null;     // which reminder's editor is open
+let syncEditing = false;         // Sync form open while sync is already on
+let showPin = false;
+// What's been typed into Settings text fields but not saved yet. Inputs
+// write here on every keystroke, so a re-render never loses typing.
+const settingsDraft = { workerUrl: "", pin: "" };
+// A one-off message shown at the top of the current Settings tab
+// (replaces the old alert() dialogs). { text, kind: "ok" | "error" }
+let settingsNotice = null;
+let settingsNoticeTimer = null;
 
 function runWeeklyStreakCycleCheck() {
     let didReset = false;
@@ -1087,13 +1359,13 @@ window.cancelWeeklyProgressEdit = () => {
     buildDashboard();
 };
 
-window.overrideRewardProgress = () => {
-    const val = prompt("Set reward points (0-8)", state.gwPoints);
-    if (val !== null && val !== "") {
-        state.gwPoints = Math.min(8, Math.max(0, parseInt(val) || 0));
-        window.save();
-        buildDashboard();
-    }
+const GW_MAX_POINTS = 8;
+
+// The − / + stepper on Settings > General (was a prompt()).
+window.stepRewardPoints = (delta) => {
+    state.gwPoints = Math.min(GW_MAX_POINTS, Math.max(0, state.gwPoints + delta));
+    window.save();
+    buildDashboard();
 };
 
 function applyGlobalVisibility() {
@@ -1120,17 +1392,7 @@ function applyGlobalVisibility() {
 }
 
 function taskCounts(g) {
-    let done = 0, total = 0;
-    const lists = [["d", g.daily], ["w", g.weekly], ...(state.hideMonthly ? [] : [["m", g.monthly]])];
-    lists.forEach(([type, list]) => {
-        list.forEach((t, i) => {
-            const id = `${g.id}-${type}-${i}`;
-            if (state.hidden.includes(id)) return;
-            total++;
-            if (state.checked[id]) done++;
-        });
-    });
-    return { done, total };
+    return taskCountsFor(g, state);
 }
 
 window.toggleCollapse = (gid) => {
@@ -1215,7 +1477,7 @@ function renderWeeklyStreak() {
         <div class="gw-bar">${pips}</div>
         ${warnText}
         <div class="gw-footer">
-            <span>Reward Progress: <b>${state.gwPoints}/8</b></span>
+            <span>Reward Progress: <b>${state.gwPoints}/${GW_MAX_POINTS}</b></span>
             <span id="gw-reset-timer">--</span>
         </div>
     </div>`;
@@ -1292,10 +1554,10 @@ function buildDashboard() {
                     ${types.map(type => `<button type="button" class="type-tab ${activeType === type ? "active" : ""}" onclick="setActiveType('${type}')">${TYPE_LABELS[type]}</button>`).join("")}
                 </div>
                 <div class="task-grid">
-                    <div class="task-column ${activeType === "d" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Daily</div>${g.daily.map((t, i) => drawItem(g.id, "d", i, t)).join("")}</div>
-                    <div class="task-column ${activeType === "w" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Weekly</div>${g.weekly.map((t, i) => drawItem(g.id, "w", i, t)).join("")}</div>
-                    ${!state.hideMonthly ? `<div class="task-column ${activeType === "m" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Monthly</div>${g.monthly.map((t, i) => drawItem(g.id, "m", i, t)).join("")}</div>` : ""}
-                    ${gameHasChallengeTab(g) && state.challengeEnabled ? `<div class="task-column ${activeType === "a" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Challenge</div>${renderChallengeColumn(g)}</div>` : ""}
+                    <div class="task-column ${activeType === "d" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Daily</div>${drawList(g, "d")}</div>
+                    <div class="task-column ${activeType === "w" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Weekly</div>${drawList(g, "w")}</div>
+                    ${!state.hideMonthly ? `<div class="task-column ${activeType === "m" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Monthly</div>${drawList(g, "m")}</div>` : ""}
+                    ${gameHasChallengeTab(g) && state.challengeEnabled ? `<div class="task-column ${activeType === "a" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Challenge</div>${renderChallengeColumn(g) || hiddenListMessage(g, "a")}</div>` : ""}
                 </div>
                 ${g.id === "gi" ? renderWeeklyStreak() : ""}
             </div>`;
@@ -1304,6 +1566,21 @@ function buildDashboard() {
     applyGlobalVisibility();
     updateMenu();
     updateLiveText();
+}
+
+// One Daily/Weekly/Monthly list, or a pointer to Settings > Items when the
+// user has hidden every task in it.
+function drawList(g, type) {
+    const list = g[TYPE_KEYS[type]] || [];
+    const html = list.map((t, i) => drawItem(g.id, type, i, t)).join("");
+    return html.trim() ? html : hiddenListMessage(g, type);
+}
+
+function hiddenListMessage(g, type) {
+    return `<div class="column-empty">
+        <span>All ${TYPE_LABELS[type]} tasks are hidden.</span>
+        <button type="button" class="s-link" onclick="openItemsSettings('${g.id}')">Manage items</button>
+    </div>`;
 }
 
 function drawItem(gid, type, idx, t) {
@@ -1414,19 +1691,6 @@ function updateLiveText() {
     }
 }
 
-function getReset(type) {
-    const now = new Date();
-    let r = new Date();
-    r.setHours(4, 0, 0, 0);
-    if (type === "d") { if (now >= r) r.setDate(r.getDate() + 1); }
-    else if (type === "w") {
-        const d = r.getDay(), diff = (1 - d + 7) % 7;
-        r.setDate(r.getDate() + (diff === 0 && now >= r ? 7 : diff));
-    }
-    else { r.setDate(1); if (now >= r) r.setMonth(r.getMonth() + 1); }
-    return r.getTime();
-}
-
 // Spiral Abyss flips its lineup/blessings twice a month - the 1st and the
 // 16th, both at 4am - unlike the other cadences above, which are all "next
 // boundary minus a fixed interval". A half-month has no fixed length, so
@@ -1443,116 +1707,431 @@ function currentAbyssPeriodStart(now = new Date()) {
     return Math.max(...past.map(b => b.getTime()));
 }
 
-const MENU_TABS = [
-    { id: "display", label: "Display" },
-    { id: "games", label: "Games" },
-    { id: "items", label: "Items" },
-];
+// --- Settings page ---
+// Four tabs: General (display, games, weekly streak, about), Items (show or
+// hide any task, one game at a time), Notifications (reminders) and Sync.
+// Everything is rebuilt as HTML on each updateMenu(), like the rest of the app.
 
-window.setMenuTab = (tab) => {
-    menuTab = tab;
+const SETTINGS_TABS = [
+    { id: "general", label: "General" },
+    { id: "items", label: "Items" },
+    { id: "notifications", label: "Notifications" },
+    { id: "sync", label: "Sync" },
+];
+const SYNC_GUIDE_URL = "https://github.com/NazhRomar/Gacha-Checklist/tree/main/sync-worker";
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+window.setSettingsTab = (tab) => {
+    settingsTab = tab;
+    settingsNotice = null;
     updateMenu();
 };
 
-// A togglable row: label on the left, a switch on the right, the whole row
-// clickable. Purely decorative (no real <input>) - state drives the "on"
-// class directly, same as every other toggle in this app.
-function settingsToggleRow(label, on, onclick, badge) {
-    return `<div class="settings-row" onclick="${onclick}">
-        <span class="settings-row-label">${badge ? `<span class="opt-item-badge ${badge.style}">${badge.text}</span> ` : ""}${label}</span>
-        <span class="settings-toggle ${on ? "on" : ""}"><span class="settings-toggle-thumb"></span></span>
-    </div>`;
+// Text fields write here as you type (see settingsDraft).
+window.setSettingsDraft = (field, value) => {
+    settingsDraft[field] = value;
+};
+
+function showSettingsNotice(text, kind = "ok") {
+    settingsNotice = { text, kind };
+    clearTimeout(settingsNoticeTimer);
+    if (kind === "ok") {
+        settingsNoticeTimer = setTimeout(() => {
+            settingsNotice = null;
+            updateMenu();
+        }, 5000);
+    }
+    updateMenu();
 }
 
-// A plain clickable row for actions that aren't a toggle (open a prompt,
-// jump to another view).
-function settingsActionRow(label, onclick, indent) {
-    return `<div class="settings-row settings-action-row ${indent ? "settings-row-indent" : ""}" onclick="${onclick}">
+// An error notice stays up until the next change that works - then it's
+// stale, so drop it (success notices clear themselves on a timer).
+function clearSettingsError() {
+    if (settingsNotice && settingsNotice.kind === "error") settingsNotice = null;
+}
+
+// --- Building blocks ---
+
+function toggleVisual(on) {
+    return `<span class="settings-toggle ${on ? "on" : ""}" aria-hidden="true"><span class="settings-toggle-thumb"></span></span>`;
+}
+
+function rowText(label, sub) {
+    return `<span class="settings-row-text">
         <span class="settings-row-label">${label}</span>
-        <span class="settings-row-chevron">&rsaquo;</span>
+        ${sub ? `<span class="settings-row-sub">${sub}</span>` : ""}
+    </span>`;
+}
+
+// A whole-row switch. `label`/`sub` are trusted HTML - escape user text first.
+function settingsSwitch(on, onclick, label, { sub, icon, badge } = {}) {
+    return `<button type="button" class="settings-row" role="switch" aria-checked="${on}" onclick="${onclick}">
+        <span class="settings-row-main">
+            ${icon ? `<img class="settings-row-icon" src="images/${icon}" alt="">` : ""}
+            ${badge ? `<span class="opt-item-badge ${badge.style}">${badge.text}</span>` : ""}
+            ${rowText(label, sub)}
+        </span>
+        ${toggleVisual(on)}
+    </button>`;
+}
+
+function settingsActionRow(label, onclick, { sub, danger } = {}) {
+    return `<button type="button" class="settings-row settings-action-row ${danger ? "danger" : ""}" onclick="${onclick}">
+        <span class="settings-row-main">${rowText(label, sub)}</span>
+        <span class="settings-row-chevron" aria-hidden="true">&rsaquo;</span>
+    </button>`;
+}
+
+function settingsGroup(title, body, { action, desc, count } = {}) {
+    const head = title || action
+        ? `<div class="settings-group-head">
+            <h3 class="settings-group-title">${title}${count ? ` <span class="settings-count">${count}</span>` : ""}</h3>
+            ${action || ""}
+        </div>`
+        : "";
+    return `<section class="settings-group">
+        ${head}
+        ${desc ? `<p class="settings-group-desc">${desc}</p>` : ""}
+        <div class="settings-group-body">${body}</div>
+    </section>`;
+}
+
+// Radio-style segmented control. onclickFor(value) returns the handler.
+function segmented(label, options, current, onclickFor) {
+    return `<div class="seg" role="radiogroup" aria-label="${label}">
+        ${options.map(o => `<button type="button" class="seg-btn ${o.value === current ? "active" : ""}" role="radio" aria-checked="${o.value === current}" onclick="${onclickFor(o.value)}">${o.label}</button>`).join("")}
     </div>`;
 }
 
-function settingsCheckpointRow(time) {
-    return `<div class="settings-row settings-row-indent">
-        <span class="settings-row-label">${time}</span>
-        <span class="settings-row-remove" onclick="removePushCheckpoint('${time}')">&times;</span>
+// A labelled form field. When the control holds a text/time input, the label
+// and hint are tied to the first one (for= / aria-describedby) so screen
+// readers announce "Worker URL" rather than the placeholder. Fields made of
+// buttons (day chips, segmented) carry their own aria-labels instead.
+let fieldSeq = 0;
+function field(label, control, hint) {
+    const id = `s-field-${++fieldSeq}`;
+    const hasInput = control.includes("<input");
+    const describedBy = hint && hasInput ? ` aria-describedby="${id}-hint"` : "";
+    const ctl = hasInput ? control.replace("<input", `<input id="${id}"${describedBy}`) : control;
+    const labelEl = hasInput
+        ? `<label class="s-field-label" for="${id}">${label}</label>`
+        : `<span class="s-field-label">${label}</span>`;
+    return `<div class="s-field">
+        ${labelEl}
+        ${ctl}
+        ${hint ? `<span class="s-field-hint" id="${id}-hint">${hint}</span>` : ""}
     </div>`;
 }
 
-function renderMenuDisplayTab() {
-    const syncCfg = loadSyncCfg();
-    const pushCfg = loadPushCfg();
-    let html = settingsToggleRow("Hide Monthly Column", state.hideMonthly, "toggleConfig('monthly')")
-        + settingsToggleRow("Hide Reset Timers", state.hideTimers, "toggleConfig('timers')")
-        + `<div class="settings-section-title">Sync</div>`;
+// --- General ---
 
-    if (syncCfg.enabled && syncCfg.workerUrl && syncCfg.pin) {
-        html += settingsActionRow("Sync Now", "syncNow()")
-            + settingsActionRow("Sync Settings&hellip;", "setupSync()")
-            + settingsActionRow("Turn Off Sync", "disableSync()");
-    } else {
-        html += settingsActionRow("Set Up Sync&hellip;", "setupSync()");
-    }
+function renderSettingsGeneral() {
+    const checklist = settingsSwitch(!state.hideMonthly, "toggleConfig('monthly')", "Show Monthly tasks")
+        + settingsSwitch(!state.hideTimers, "toggleConfig('timers')", "Show reset timers", { sub: "Countdowns above the checklist" })
+        + settingsSwitch(state.challengeEnabled, "toggleConfig('challenge')", "Challenge tab", { sub: "Endgame modes like Spiral Abyss, with live dates" });
 
-    html += `<div class="settings-section-title">Notifications</div>`;
-    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
-        html += `<div class="settings-note">Notifications are blocked for this site in your browser settings.</div>`;
-    } else if (pushCfg.subscribed) {
-        html += settingsToggleRow("Daily Reset", pushCfg.prefs?.daily, "togglePushPref('daily')")
-            + settingsToggleRow("Weekly Reset", pushCfg.prefs?.weekly, "togglePushPref('weekly')")
-            + settingsToggleRow("Monthly Reset", pushCfg.prefs?.monthly, "togglePushPref('monthly')")
-            + settingsToggleRow("Low-Progress Nudges", pushCfg.prefs?.nudges, "togglePushPref('nudges')");
-        if (pushCfg.prefs?.nudges) {
-            html += (pushCfg.checkpoints || []).map(settingsCheckpointRow).join("")
-                + settingsActionRow("Add Check-in Time&hellip;", "addPushCheckpoint()", true);
-        }
-        html += settingsActionRow("Turn Off Notifications", "disablePushNotifications()");
-    } else {
-        html += settingsActionRow("Enable Notifications", "enablePushNotifications()");
-    }
-    return html;
-}
-
-function renderMenuGamesTab() {
-    return games.map(g =>
-        settingsToggleRow(g.name, !state.hidden.includes(g.id), `toggleConfig('game', '${g.id}')`)
+    const gameRows = games.map(g =>
+        settingsSwitch(!state.hidden.includes(g.id), `toggleConfig('game', '${g.id}')`, g.name, { icon: g.icon })
     ).join("");
+
+    let streak = settingsSwitch(state.gwEnabled, "toggleConfig('weeklystreak')", "Weekly Streak", {
+        badge: { style: "gi-theme", text: "GI" },
+        sub: "Commissions + resin on 5 of 7 days earns a reward point",
+    });
+    if (state.gwEnabled) {
+        streak += settingsActionRow("Edit this week's days", "startWeeklyProgressEdit()", { sub: "Opens the streak on the Checklist" })
+            + `<div class="settings-row settings-static-row">
+                <span class="settings-row-main">${rowText("Reward points", "Earned this cycle")}</span>
+                <span class="stepper" role="group" aria-label="Reward points">
+                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(-1)" aria-label="One point fewer" ${state.gwPoints <= 0 ? "disabled" : ""}>&minus;</button>
+                    <output class="stepper-value" aria-live="polite">${state.gwPoints}/${GW_MAX_POINTS}</output>
+                    <button type="button" class="stepper-btn" onclick="stepRewardPoints(1)" aria-label="One point more" ${state.gwPoints >= GW_MAX_POINTS ? "disabled" : ""}>+</button>
+                </span>
+            </div>`;
+    }
+
+    const about = `<dl class="settings-about">
+        <div><dt>Last updated</dt><dd id="last-updated">${escapeHtml(state.up || "-")}</dd></div>
+        <div><dt>Last reset</dt><dd id="last-reset">${escapeHtml(state.rs || "-")}</dd></div>
+        <div><dt>App</dt><dd id="sw-status" class="sw-status">${swStatusHtml}</dd></div>
+    </dl>`;
+
+    return settingsGroup("Checklist", checklist)
+        + settingsGroup("Games", gameRows, { desc: "Games you turn off disappear from every tab." })
+        + settingsGroup("Weekly Streak", streak)
+        + settingsGroup("About", about);
 }
 
-function renderMenuItemsTab() {
-    let html = `<div class="settings-section-title">Weekly Streak</div>`
-        + settingsToggleRow("Weekly Streak", state.gwEnabled, "toggleConfig('weeklystreak')", { style: "gi-theme", text: "GI" })
-        + (state.gwEnabled ? settingsActionRow("Edit Weekly Progress", "startWeeklyProgressEdit()", true)
-            + settingsActionRow(`Set Reward Progress (${state.gwPoints}/8)`, "overrideRewardProgress()", true) : "");
+// --- Items ---
 
-    html += `<div class="settings-section-title">Challenge</div>`
-        + settingsToggleRow("Challenge Tab", state.challengeEnabled, "toggleConfig('challenge')");
+window.setItemsGame = (gid) => {
+    itemsGame = gid;
+    updateMenu();
+};
 
-    let optionalItemsHtml = "";
-    forEachOptionalTask((g, type, i, t) => {
-        const taskId = `${g.id}-${type}-${i}`;
-        const isVisible = !state.hidden.includes(taskId);
-        optionalItemsHtml += settingsToggleRow(t.label, isVisible, `toggleConfig('game', '${taskId}')`, { style: g.style, text: g.badge });
+function updateHidden(hidden) {
+    state.hidden = hidden;
+    window.save();
+    buildDashboard();
+}
+
+window.toggleItem = (id) => updateHidden(toggleHidden(state.hidden, id));
+
+window.setItemsVisible = (gid, type, visible) =>
+    updateHidden(setListVisible(state.hidden, games.find(g => g.id === gid), type, visible));
+
+window.resetItems = (gid) => {
+    const g = games.find(x => x.id === gid);
+    updateHidden(resetGameItems(state.hidden, g));
+    showSettingsNotice(`${g.name} items are back to the defaults.`, "ok");
+};
+
+// From the checklist's "all tasks hidden" message.
+window.openItemsSettings = (gid) => {
+    itemsGame = gid;
+    settingsTab = "items";
+    settingsNotice = null;
+    setAppTab("settings");
+    window.scrollTo(0, 0);
+};
+
+function itemSub(t) {
+    if (typeof t !== "object") return "";
+    if (Array.isArray(t.sub)) return `${t.min ? `Any ${t.min} of ` : ""}${t.sub.length} sub-tasks`;
+    return t.optional ? "Optional" : "";
+}
+
+function renderSettingsItems() {
+    const g = games.find(x => x.id === itemsGame) || games.find(x => x.id === state.activeGame) || games[0];
+    itemsGame = g.id;
+
+    let html = `<div class="items-games" role="radiogroup" aria-label="Game">
+        ${games.map(x => `<button type="button" role="radio" aria-checked="${x.id === g.id}" class="items-game ${x.style} ${x.id === g.id ? "active" : ""}" onclick="setItemsGame('${x.id}')" title="${x.name}">
+            <img src="images/${x.icon}" alt=""><span>${x.badge}</span>
+        </button>`).join("")}
+    </div>`;
+
+    if (state.hidden.includes(g.id)) {
+        html += `<div class="settings-callout">${g.name} is turned off, so these don't show anywhere.
+            <button type="button" class="s-link" onclick="toggleConfig('game', '${g.id}')">Turn it on</button></div>`;
+    }
+
+    ["d", "w", "m", "a"].forEach(type => {
+        const list = g[TYPE_KEYS[type]] || [];
+        if (!list.length) return;
+        const ids = listIds(g, type);
+        const shown = ids.filter(id => !state.hidden.includes(id)).length;
+        const allShown = shown === ids.length;
+        const action = `<button type="button" class="s-link" onclick="setItemsVisible('${g.id}', '${type}', ${!allShown})">${allShown ? "Hide all" : "Show all"}</button>`;
+        const desc = type === "m" && state.hideMonthly ? "Monthly tasks are turned off in General."
+            : type === "a" && !state.challengeEnabled ? "The Challenge tab is turned off in General."
+            : "";
+        const rows = list.map((t, i) =>
+            settingsSwitch(!state.hidden.includes(ids[i]), `toggleItem('${ids[i]}')`, escapeHtml(taskLabel(t)), { sub: itemSub(t) })
+        ).join("");
+        html += settingsGroup(TYPE_LABELS[type], rows, { action, desc, count: `${shown} of ${ids.length}` });
     });
 
-    if (optionalItemsHtml) {
-        html += `<div class="settings-section-title">Optional Items</div>` + optionalItemsHtml;
+    if (gameHasChallengeTab(g) && !g.abyss) {
+        html += `<p class="settings-note">${g.name}'s endgame challenges come from the live calendar and change every cycle, so they're shown or hidden all together with the Challenge tab switch in General.</p>`;
     }
+
+    html += settingsGroup("", settingsActionRow(`Reset ${g.name} to defaults`, `resetItems('${g.id}')`, { sub: "Shows every task except the optional ones" }));
     return html;
 }
 
-function updateMenu() {
-    const tabsHtml = `<div class="menu-tabs">` + MENU_TABS.map(t =>
-        `<a href="#" class="menu-tab ${menuTab === t.id ? "active" : ""}" onclick="setMenuTab('${t.id}'); return false;">${t.label}</a>`
-    ).join("") + `</div>`;
+// --- Notifications ---
 
-    const body = menuTab === "games" ? renderMenuGamesTab()
-        : menuTab === "items" ? renderMenuItemsTab()
-        : renderMenuDisplayTab();
+const TIME_INPUT = (value, onchange, label) =>
+    `<input type="time" class="s-input s-input-time" value="${value}" onchange="${onchange}" aria-label="${label}" required>`;
 
-    document.getElementById("settings-body").innerHTML = tabsHtml + `<div class="settings-section">${body}</div>`;
+function renderResetEditor(r) {
+    const mode = r.at === "reset" ? "reset" : "time";
+    return field("When", segmented("When", [
+        { value: "reset", label: "At reset (04:00)" },
+        { value: "time", label: "At a set time" },
+    ], mode, v => v === "reset" ? `setResetReminderAt('${r.id}', 'reset')` : `setResetReminderAt('${r.id}', '${r.at === "reset" ? "09:00" : r.at}')`))
+        + (mode === "time" ? field("Time", TIME_INPUT(r.at, `setResetReminderAt('${r.id}', this.value)`, "Reminder time"), "On the reset day. Times before 04:00 mean the night after.") : "");
 }
+
+function renderCustomEditor(r) {
+    const days = `<div class="day-chips" role="group" aria-label="Days">
+        ${DAY_NAMES.map((d, i) => `<button type="button" class="day-chip ${r.days.includes(i) ? "on" : ""}" aria-pressed="${r.days.includes(i)}" onclick="toggleReminderDay('${r.id}', ${i})">${d}</button>`).join("")}
+    </div>`;
+
+    const time = segmented("Time", [
+        { value: "fixed", label: "Set time" },
+        { value: "random", label: "Random" },
+    ], r.mode, v => `setReminderField('${r.id}', 'mode', '${v}')`)
+        + (r.mode === "random"
+            ? `<div class="time-window">
+                ${TIME_INPUT(r.from, `setReminderField('${r.id}', 'from', this.value)`, "Earliest time")}
+                <span aria-hidden="true">to</span>
+                ${TIME_INPUT(r.to, `setReminderField('${r.id}', 'to', this.value)`, "Latest time")}
+            </div>`
+            : TIME_INPUT(r.time, `setReminderField('${r.id}', 'time', this.value)`, "Reminder time"));
+
+    return field("Name", `<input type="text" class="s-input" maxlength="60" value="${escapeHtml(r.label)}" placeholder="Optional - also the notification text" onchange="setReminderField('${r.id}', 'label', this.value)">`)
+        + field("Days", days)
+        + field("Time", time, r.mode === "random" ? "A new random time in this window each day." : "")
+        + field("Send", segmented("Send", [
+            { value: "always", label: "Always" },
+            { value: "behind", label: "Only if dailies unfinished" },
+        ], r.condition, v => `setReminderField('${r.id}', 'condition', '${v}')`),
+            r.condition === "behind" ? `Skipped once ${NUDGE_THRESHOLD_PCT}% of today's dailies are done.` : "")
+        + `<button type="button" class="s-btn s-btn-danger-ghost" onclick="deleteReminder('${r.id}')">Delete reminder</button>`;
+}
+
+function renderReminder(r) {
+    const { title, subtitle } = describeReminder(r);
+    const open = expandedReminder === r.id;
+    return `<div class="reminder ${open ? "open" : ""} ${r.enabled ? "" : "off"}">
+        <div class="reminder-head">
+            <button type="button" class="reminder-summary" aria-expanded="${open}" onclick="expandReminder('${r.id}')">
+                ${rowText(escapeHtml(title), escapeHtml(subtitle))}
+                <span class="reminder-chevron" aria-hidden="true">&rsaquo;</span>
+            </button>
+            <button type="button" class="reminder-switch" role="switch" aria-checked="${r.enabled}" aria-label="${escapeHtml(title)}" onclick="toggleReminder('${r.id}')">${toggleVisual(r.enabled)}</button>
+        </div>
+        ${open ? `<div class="reminder-editor">${r.kind === "reset" ? renderResetEditor(r) : renderCustomEditor(r)}</div>` : ""}
+    </div>`;
+}
+
+function renderSettingsNotifications() {
+    const cfg = loadPushCfg();
+
+    if (!cfg.subscribed) {
+        const blocked = !IS_NATIVE_APP && typeof Notification !== "undefined" && Notification.permission === "denied";
+        let body = `<p class="settings-lead">Get a heads-up when dailies, weeklies and monthlies reset, plus reminders at times you choose &mdash; a set time, or a random time in a window.</p>`;
+        if (blocked) {
+            body += `<div class="settings-callout">Notifications are blocked for this site. Allow them in your browser's site settings, then come back here.</div>`;
+        }
+        if (!IS_NATIVE_APP && !loadSyncCfg().workerUrl) {
+            body += field("Worker URL",
+                `<input type="url" class="s-input" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-worker.workers.dev" value="${escapeHtml(settingsDraft.workerUrl)}" oninput="setSettingsDraft('workerUrl', this.value)">`,
+                `On the website, notifications are sent by your own Cloudflare Worker (the same one Sync uses). <a href="${SYNC_GUIDE_URL}" target="_blank" rel="noopener">Setup guide</a>`);
+        }
+        body += `<button type="button" class="s-btn s-btn-primary s-btn-block" onclick="enablePushNotifications()" ${blocked ? "disabled" : ""}>Turn on notifications</button>`;
+        return settingsGroup("Notifications", `<div class="settings-pad">${body}</div>`);
+    }
+
+    const resets = cfg.reminders.filter(r => r.kind === "reset");
+    const custom = cfg.reminders.filter(r => r.kind === "custom");
+    const full = custom.length >= MAX_CUSTOM_REMINDERS;
+
+    let html = settingsGroup("Reset reminders", resets.map(renderReminder).join(""),
+        { desc: "When each reset happens, or at a set time that day if 04:00 is too early." });
+
+    html += settingsGroup("Your reminders",
+        (custom.length ? custom.map(renderReminder).join("") : `<p class="settings-note">No reminders yet.</p>`)
+        + `<div class="settings-pad"><button type="button" class="s-btn s-btn-secondary s-btn-block" onclick="addReminder()" ${full ? "disabled" : ""}>${full ? `Up to ${MAX_CUSTOM_REMINDERS} reminders` : "+ Add reminder"}</button></div>`,
+        { desc: "On the days you pick, at a set time or a random time in a window. Tap one to edit it." });
+
+    html += `<p class="settings-note">${IS_NATIVE_APP
+        ? "Reminders are scheduled on this phone for the next 30 days and top up whenever you open the app. They may arrive a few minutes late unless Gacha Checklist is allowed to set exact alarms."
+        : "Your Worker has the next 2 weeks of reminders, topped up whenever you open the site."}</p>`;
+    html += `<div class="settings-pad"><button type="button" class="s-btn s-btn-danger-ghost s-btn-block" onclick="disablePushNotifications()">Turn off notifications</button></div>`;
+    return html;
+}
+
+// --- Sync ---
+
+function renderSettingsSync() {
+    const cfg = loadSyncCfg();
+    const on = cfg.enabled && cfg.workerUrl && cfg.pin;
+
+    if (on && !syncEditing) {
+        let host = cfg.workerUrl;
+        try { host = new URL(cfg.workerUrl).host; } catch (e) { /* show as typed */ }
+        return settingsGroup("Sync", `<div class="settings-pad">
+            <div id="sync-status" class="sync-status-line" role="status">${syncStatusHtml}</div>
+            <dl class="settings-about">
+                <div><dt>Worker</dt><dd>${escapeHtml(host)}</dd></div>
+                <div><dt>PIN</dt><dd>&bull;&bull;&bull;&bull;&bull;&bull;</dd></div>
+            </dl>
+            <div class="s-btn-row">
+                <button type="button" class="s-btn s-btn-primary" onclick="syncNow()">Sync now</button>
+                <button type="button" class="s-btn s-btn-secondary" onclick="editSyncSettings()">Edit details</button>
+            </div>
+        </div>`, { desc: "Changes sync automatically a couple of seconds after you make them, and whenever you come back to the app." })
+            + `<div class="settings-pad"><button type="button" class="s-btn s-btn-danger-ghost s-btn-block" onclick="disableSync()">Turn off sync</button></div>`;
+    }
+
+    if (!syncEditing && !settingsDraft.workerUrl && cfg.workerUrl) settingsDraft.workerUrl = cfg.workerUrl;
+
+    const form = `<div class="settings-pad">
+        <p class="settings-lead">Keep your checklist the same on every device. Sync uses a small Cloudflare Worker you host yourself, free. <a href="${SYNC_GUIDE_URL}" target="_blank" rel="noopener">Setup guide</a></p>
+        ${field("Worker URL", `<input type="url" class="s-input" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-worker.workers.dev" value="${escapeHtml(settingsDraft.workerUrl)}" oninput="setSettingsDraft('workerUrl', this.value)">`)}
+        ${field("PIN", `<div class="s-input-group">
+            <input type="${showPin ? "text" : "password"}" class="s-input" autocomplete="off" spellcheck="false" value="${escapeHtml(settingsDraft.pin)}" oninput="setSettingsDraft('pin', this.value)">
+            <button type="button" class="s-btn s-btn-secondary" onclick="toggleShowPin()" aria-pressed="${showPin}">${showPin ? "Hide" : "Show"}</button>
+        </div>`, "6+ letters, numbers, - or _. Use the same PIN on every device - anyone with the URL and PIN can see and change your checklist.")}
+        <div class="s-btn-row">
+            <button type="button" class="s-btn s-btn-primary" onclick="saveSyncSettings()">${syncEditing ? "Save" : "Turn on sync"}</button>
+            ${syncEditing ? `<button type="button" class="s-btn s-btn-secondary" onclick="cancelSyncEdit()">Cancel</button>` : ""}
+        </div>
+    </div>`;
+    return settingsGroup("Sync", form);
+}
+
+// --- Render ---
+
+// True when a background re-render was skipped because a Settings text
+// field had focus (it would wipe the field). It runs once focus leaves.
+let settingsRenderPending = false;
+
+function updateMenu() {
+    const body = document.getElementById("settings-body");
+    if (!body || state.appTab !== "settings") return;
+
+    const active = document.activeElement;
+    const focusInside = active && body.contains(active);
+    if (focusInside && active.matches("input, textarea, select")) {
+        settingsRenderPending = true;
+        return;
+    }
+    settingsRenderPending = false;
+    // Put keyboard focus back on the same control after the rebuild.
+    const focusKey = focusInside ? active.getAttribute("onclick") : null;
+
+    const tabs = `<div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        ${SETTINGS_TABS.map(t => `<button type="button" role="tab" id="settings-tab-${t.id}" class="settings-tab ${settingsTab === t.id ? "active" : ""}" aria-selected="${settingsTab === t.id}" aria-controls="settings-panel" onclick="setSettingsTab('${t.id}')">${t.label}</button>`).join("")}
+    </div>`;
+    const render = {
+        general: renderSettingsGeneral,
+        items: renderSettingsItems,
+        notifications: renderSettingsNotifications,
+        sync: renderSettingsSync,
+    }[settingsTab] || renderSettingsGeneral;
+    const notice = settingsNotice
+        ? `<div class="settings-notice ${settingsNotice.kind}" role="${settingsNotice.kind === "error" ? "alert" : "status"}">${escapeHtml(settingsNotice.text)}</div>`
+        : "";
+
+    body.innerHTML = tabs + `<div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby="settings-tab-${settingsTab}">${notice}${render()}</div>`;
+
+    if (focusKey) {
+        for (const el of body.querySelectorAll("[onclick]")) {
+            if (el.getAttribute("onclick") === focusKey) {
+                el.focus();
+                break;
+            }
+        }
+    }
+}
+
+document.getElementById("settings-body").addEventListener("focusout", (e) => {
+    if (!settingsRenderPending) return;
+    const next = e.relatedTarget;
+    if (next && e.currentTarget.contains(next) && next.matches("input, textarea, select")) return;
+    // A tap on a Settings button re-renders by itself; this delay keeps the
+    // pending render from replacing that button before its click lands.
+    setTimeout(() => {
+        if (settingsRenderPending) updateMenu();
+    }, 250);
+});
 
 window.toggleConfig = (type, id) => {
     if (type === 'monthly') {
@@ -1565,11 +2144,7 @@ window.toggleConfig = (type, id) => {
         state.challengeEnabled = !state.challengeEnabled;
         if (!state.challengeEnabled && state.activeType === "a") state.activeType = "d";
     } else if (type === 'game') {
-        if (state.hidden.includes(id)) {
-            state.hidden = state.hidden.filter(h => h !== id);
-        } else {
-            state.hidden = [...state.hidden, id];
-        }
+        state.hidden = toggleHidden(state.hidden, id);
     }
     window.save();
     buildDashboard();
@@ -1621,7 +2196,7 @@ async function initApp() {
 // 2. Weekly Reset Check
 if (state.lastW < getReset("w") - 604800000) {
     if (state.gwEnabled && state.gwDays.filter(v => v === "done").length >= 5) {
-        state.gwPoints = Math.min(8, state.gwPoints + 1);
+        state.gwPoints = Math.min(GW_MAX_POINTS, state.gwPoints + 1);
     }
     state.gwDays = emptyWeek();
     games.forEach((g) => {

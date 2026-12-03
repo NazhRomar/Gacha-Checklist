@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs the unit tests before every push; a failing test blocks the push.
+# Enabled by `npm install` (the "prepare" script sets core.hooksPath).
+# Skip once in an emergency with: git push --no-verify
+echo "pre-push: running tests..."
+npm test --silent || {
+    echo "pre-push: tests failed - push blocked."
+    exit 1
+}

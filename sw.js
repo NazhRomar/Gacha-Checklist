@@ -1,4 +1,4 @@
-const CACHE = "gacha-checklist-v53";
+const CACHE = "gacha-checklist-v55";
 
 const PRECACHE_URLS = [
     "./",
@@ -6,6 +6,9 @@ const PRECACHE_URLS = [
     "./styles.css",
     "./script.js",
     "./data.js",
+    "./lib/time.js",
+    "./lib/items.js",
+    "./lib/reminders.js",
     "./manifest.json",
     "./images/icon-192.png",
     "./images/icon-512.png",
@@ -18,8 +21,12 @@ const PRECACHE_URLS = [
 ];
 
 self.addEventListener("install", (event) => {
+    // cache: "reload" skips the browser's HTTP cache - otherwise a new
+    // version can precache a stale copy of a file (GitHub Pages caches for
+    // 10 minutes) and serve a mix of old and new files until the next bump.
+    const fresh = PRECACHE_URLS.map((url) => new Request(url, { cache: "reload" }));
     event.waitUntil(
-        caches.open(CACHE).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+        caches.open(CACHE).then((cache) => cache.addAll(fresh)).then(() => self.skipWaiting())
     );
 });
 

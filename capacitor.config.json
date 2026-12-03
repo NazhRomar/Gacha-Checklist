@@ -1,0 +1,17 @@
+{
+    "appId": "io.github.nazhromar.gachachecklist",
+    "appName": "Gacha Checklist",
+    "webDir": "www",
+    "server": {
+        "androidScheme": "http"
+    },
+    "android": {
+        "backgroundColor": "#08090a"
+    },
+    "plugins": {
+        "LocalNotifications": {
+            "smallIcon": "ic_stat_icon",
+            "iconColor": "#ecc792"
+        }
+    }
+}

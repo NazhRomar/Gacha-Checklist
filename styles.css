@@ -166,95 +166,135 @@ body {
 }
 
 .bottom-nav-label {
-    font-size: 0.64rem;
+    font-size: 0.7rem;
     font-weight: 700;
     letter-spacing: 0.3px;
     text-transform: uppercase;
 }
 
 /* --- Settings Page --- */
-.settings-card {
-    background: var(--card-bg);
-    border-radius: var(--radius-lg);
+.page-title {
+    margin: 0 0 14px;
+    padding: 0 4px;
+    font-size: 1.35rem;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    color: var(--text-primary);
+}
+
+/* Segmented tabs; stick under the top bar while scrolling a long tab. */
+.settings-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 14px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-color);
-    padding: 10px;
+    background: rgba(19, 21, 25, 0.94);
+    backdrop-filter: blur(14px);
+}
+
+.settings-tab {
+    flex: 1 1 auto;
+    padding: 8px 6px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.settings-tab:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.settings-tab.active {
+    color: #000;
+    background: #e4e4e7;
+}
+
+.settings-group {
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 6px;
+    margin-bottom: 14px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
-.settings-status {
-    display: grid;
-    grid-template-columns: repeat(2, auto);
-    justify-content: space-between;
-    align-items: center;
-    column-gap: 18px;
-    row-gap: 6px;
-    padding: 12px 10px 16px;
-    margin-bottom: 8px;
-    border-bottom: 1px solid var(--border-color);
-    color: var(--text-tertiary);
-    font-size: 0.72rem;
-}
-
-.menu-tabs {
+.settings-group-head {
     display: flex;
-    gap: 6px;
-    padding: 2px 2px 10px;
-    position: sticky;
-    top: 0;
-    background: var(--card-bg);
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 10px 6px;
 }
 
-.menu-tab {
-    flex: 1;
-    text-align: center;
-    padding: 7px 8px;
-    border-radius: 10px;
-    border: 1px solid var(--border-color);
-    background: rgba(255, 255, 255, 0.03);
-    color: var(--text-secondary);
+.settings-group-title {
+    margin: 0;
+    color: var(--text-tertiary);
     font-size: 0.72rem;
     font-weight: 800;
-    letter-spacing: 0.5px;
+    letter-spacing: 1.2px;
     text-transform: uppercase;
-    text-decoration: none;
-    transition: all 0.15s ease;
 }
 
-.menu-tab:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
+.settings-count {
+    margin-left: 6px;
+    color: var(--text-secondary);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
 }
 
-.menu-tab.active {
-    color: #000;
-    background: #e4e4e7;
-    border-color: #e4e4e7;
-}
-
-.settings-section-title {
+.settings-group-desc {
+    margin: 0;
+    padding: 0 10px 8px;
     color: var(--text-tertiary);
-    font-size: 0.7rem;
-    font-weight: 800;
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-    padding: 18px 4px 8px;
-    border-top: 1px solid var(--border-color);
-    margin-top: 8px;
+    font-size: 0.82rem;
+    line-height: 1.4;
 }
 
-.settings-section-title:first-child {
-    padding-top: 4px;
-    border-top: none;
-    margin-top: 0;
+.settings-pad {
+    padding: 6px 10px 10px;
 }
 
+.settings-lead {
+    margin: 0 0 14px;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.settings-lead a,
+.s-field-hint a {
+    color: var(--gi-color);
+}
+
+/* A row is a real <button> (switch or action) so it works from the
+   keyboard; these reset the button look back to a plain row. */
 .settings-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 13px 4px;
-    border-radius: var(--radius-sm);
+    width: 100%;
+    min-height: 48px;
+    padding: 10px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
     transition: background 0.15s ease;
 }
@@ -263,47 +303,97 @@ body {
     background: rgba(255, 255, 255, 0.05);
 }
 
-.settings-row-indent {
-    padding-left: 20px;
+.settings-static-row {
+    cursor: default;
 }
 
-.settings-row-indent .settings-row-label {
-    color: var(--text-secondary);
-    font-size: 0.9rem;
+.settings-static-row:hover {
+    background: transparent;
+}
+
+.settings-row-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.settings-row-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.settings-row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
 }
 
 .settings-row-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     font-size: 0.95rem;
     font-weight: 600;
     color: #efefef;
 }
 
+.settings-row-sub {
+    font-size: 0.8rem;
+    color: var(--text-tertiary);
+    line-height: 1.35;
+}
+
 .settings-row-chevron {
     color: var(--text-tertiary);
-    font-size: 1.1rem;
-    flex-shrink: 0;
-}
-
-.settings-row-remove {
-    color: var(--text-tertiary);
     font-size: 1.2rem;
-    line-height: 1;
-    cursor: pointer;
     flex-shrink: 0;
-    padding: 2px 6px;
 }
 
-.settings-row-remove:hover {
+.settings-action-row.danger .settings-row-label {
     color: #f87171;
 }
 
 .settings-note {
-    padding: 8px 4px 4px;
+    margin: 0;
+    padding: 4px 10px 12px;
     font-size: 0.82rem;
+    line-height: 1.45;
     color: var(--text-tertiary);
+}
+
+.settings-callout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(250, 204, 21, 0.3);
+    background: rgba(250, 204, 21, 0.08);
+    color: #fde68a;
+    font-size: 0.86rem;
+}
+
+.settings-notice {
+    margin-bottom: 14px;
+    padding: 11px 14px;
+    border-radius: var(--radius-md);
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.settings-notice.ok {
+    border: 1px solid rgba(74, 222, 128, 0.35);
+    background: rgba(74, 222, 128, 0.1);
+    color: #bbf7d0;
+}
+
+.settings-notice.error {
+    border: 1px solid rgba(248, 113, 113, 0.4);
+    background: rgba(248, 113, 113, 0.1);
+    color: #fecaca;
 }
 
 .settings-toggle {
@@ -341,16 +431,415 @@ body {
     align-items: center;
     justify-content: center;
     min-width: 38px;
-    padding: 1px 6px;
+    padding: 2px 6px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--game-accent) 20%, transparent);
     color: var(--game-accent);
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.65rem;
+    font-size: 0.7rem;
     font-weight: 800;
     text-align: center;
     line-height: 1;
     flex-shrink: 0;
+}
+
+.settings-about {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 4px 10px 10px;
+    font-size: 0.85rem;
+}
+
+.settings-about > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+}
+
+.settings-about dt {
+    color: var(--text-tertiary);
+    font-weight: 500;
+}
+
+.settings-about dd {
+    margin: 0;
+    min-width: 0;
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+.sync-status-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+/* Stepper (reward points) */
+.stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.stepper-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color-strong);
+    background: rgba(255, 255, 255, 0.04);
+    color: #fff;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.stepper-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.stepper-btn:disabled {
+    opacity: 0.35;
+}
+
+.stepper-value {
+    min-width: 44px;
+    text-align: center;
+    font-family: "JetBrains Mono", monospace;
+    font-weight: 700;
+    color: var(--gi-color);
+}
+
+/* Buttons */
+.s-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 9px 16px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 700;
+    transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.s-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.s-btn-block {
+    width: 100%;
+}
+
+.s-btn-primary {
+    background: var(--gi-color);
+    color: #000;
+}
+
+.s-btn-primary:hover:not(:disabled) {
+    background: #f3d5a8;
+}
+
+.s-btn-secondary {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-color-strong);
+    color: #fff;
+}
+
+.s-btn-secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+}
+
+.s-btn-danger-ghost {
+    background: transparent;
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #f87171;
+}
+
+.s-btn-danger-ghost:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.1);
+}
+
+.s-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.s-link {
+    padding: 4px 2px;
+    border: none;
+    background: none;
+    color: var(--gi-color);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.s-link:hover {
+    text-decoration: underline;
+}
+
+/* Form fields */
+.s-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.s-field-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.s-field-hint {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--text-tertiary);
+}
+
+.s-input {
+    width: 100%;
+    min-height: 42px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color-strong);
+    background: rgba(0, 0, 0, 0.3);
+    color: #fff;
+    font: inherit;
+    font-size: 0.95rem;
+    color-scheme: dark;
+}
+
+.s-input::placeholder {
+    color: var(--text-tertiary);
+}
+
+.s-input:focus {
+    outline: none;
+    border-color: var(--gi-color);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--gi-color) 25%, transparent);
+}
+
+.s-input-time {
+    width: auto;
+    min-width: 120px;
+    font-family: "JetBrains Mono", monospace;
+}
+
+.s-input-group {
+    display: flex;
+    gap: 8px;
+}
+
+.s-input-group .s-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.time-window {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-tertiary);
+    font-size: 0.85rem;
+}
+
+/* Segmented control */
+.seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--border-color);
+}
+
+.seg-btn {
+    padding: 7px 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.seg-btn:hover {
+    color: #fff;
+}
+
+.seg-btn.active {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+}
+
+.s-field .seg + .s-input,
+.s-field .seg + .time-window {
+    margin-top: 4px;
+}
+
+/* Weekday chips */
+.day-chips {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+}
+
+.day-chip {
+    min-height: 36px;
+    padding: 0;
+    border-radius: 9px;
+    border: 1px solid var(--border-color-strong);
+    background: transparent;
+    color: var(--text-tertiary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.day-chip.on {
+    background: color-mix(in srgb, var(--gi-color) 18%, transparent);
+    border-color: color-mix(in srgb, var(--gi-color) 55%, transparent);
+    color: var(--gi-color);
+}
+
+/* Reminder rows: summary (opens the editor) + its own switch */
+.reminder {
+    border-radius: 12px;
+    transition: background 0.15s ease;
+}
+
+.reminder.open {
+    background: rgba(255, 255, 255, 0.035);
+    margin: 4px 0;
+}
+
+.reminder-head {
+    display: flex;
+    align-items: center;
+}
+
+.reminder-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    min-height: 52px;
+    padding: 10px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+
+.reminder-summary:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.reminder.off .settings-row-label {
+    color: var(--text-secondary);
+}
+
+.reminder-chevron {
+    color: var(--text-tertiary);
+    font-size: 1.2rem;
+    transition: transform 0.2s ease;
+}
+
+.reminder.open .reminder-chevron {
+    transform: rotate(90deg);
+}
+
+.reminder-switch {
+    display: flex;
+    align-items: center;
+    padding: 12px 10px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+}
+
+.reminder-editor {
+    padding: 6px 12px 14px;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Settings > Items game picker */
+.items-games {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.items-game {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 6px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font: inherit;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.8rem;
+    font-weight: 800;
+}
+
+.items-game img {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+}
+
+.items-game.active {
+    border-color: var(--game-accent);
+    background: color-mix(in srgb, var(--game-accent) 12%, var(--card-bg));
+    color: var(--game-accent);
+}
+
+/* Checklist: shown when every task in a list is hidden */
+.column-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 14px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--border-color-strong);
+    color: var(--text-tertiary);
+    font-size: 0.88rem;
+}
+
+/* Visible keyboard focus for every Settings control */
+.settings-body button:focus-visible,
+.settings-body a:focus-visible,
+.column-empty button:focus-visible {
+    outline: 2px solid var(--gi-color);
+    outline-offset: 2px;
 }
 
 /* --- Game Nav (quick-nav) --- */
@@ -654,7 +1143,7 @@ body {
     padding: 3px 10px;
     border-radius: 999px;
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.66rem;
+    font-size: 0.7rem;
     font-weight: 700;
     white-space: nowrap;
     background: rgba(255, 255, 255, 0.06);
@@ -769,11 +1258,11 @@ body {
     border-color: #f87171;
     color: #f87171;
     background: rgba(248, 113, 113, 0.22);
-    font-size: 0.6rem;
+    font-size: 0.72rem;
 }
 
 .gw-edit-hint {
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     font-weight: 600;
     color: var(--text-secondary);
     text-transform: none;
@@ -1143,7 +1632,7 @@ body {
 }
 
 .banner-char-name {
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     text-align: center;
     color: var(--text-secondary);
     line-height: 1.2;
@@ -1161,169 +1650,429 @@ body {
     font-size: 0.85rem;
 }
 
-/* --- Calendar tab: one card per event, image + status pill + dates --- */
+/* --- Calendar tab: week timeline ---
+   A row of week columns (Week 1 starts today), a red "Today" line, and
+   one bar per event running from its start to its end. The track has a
+   minimum width per week, so on narrow screens it scrolls sideways. */
 
 /* A game with only a couple of events otherwise leaves the card tiny
-   and the rest of the tab an empty stretch of page - give it a
-   consistent presence regardless of how many events it's showing. */
+   and the rest of the tab an empty stretch of page. */
 #calendar-view .banner-game-card {
     min-height: 75vh;
 }
 
-.event-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 16px;
+/* The scroller runs edge to edge inside the card; it pads itself so
+   bars can scroll under the card's edge instead of stopping short. */
+.banner-card-body.cal-body {
+    padding: 18px 0 22px;
 }
 
-/* Fixed height, with the body laid out as two pinned blocks (top:
-   title+pill, bottom: dates+rewards) rather than stacked content of
-   whatever height it happens to need - so every card in the grid is
-   the same size and lines up regardless of how long a name is or how
-   many rewards an event has. */
-.event-card {
+.cal-scroll {
+    --cal-gutter: 22px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 0 var(--cal-gutter) 12px;
+}
+
+.cal-track {
+    --week-min: 176px;
+    --bar-h: 64px;
+    --bar-min: 200px;
+    --reward: 40px;
+    --today: #f87171;
     position: relative;
-    height: 128px;
+    min-width: calc(var(--weeks) * var(--week-min));
+    padding-top: 34px; /* room for the Today label */
+}
+
+/* --- Week header strip --- */
+.cal-weeks {
+    display: grid;
+    grid-template-columns: repeat(var(--weeks), minmax(0, 1fr));
+    margin: 0 0 14px;
+    padding: 0;
+    list-style: none;
     border-radius: var(--radius-md);
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--card-bg-raised);
     border: 1px solid var(--border-color);
     overflow: hidden;
 }
 
-/* A quiet background bleed rather than a banner - fades out into the
-   card's own background instead of ending in a hard edge. */
-.event-card-image {
-    position: absolute;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: 55%;
-    background-size: cover;
-    background-position: center;
-    filter: blur(1.5px) brightness(0.8);
-    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 30%, transparent 90%);
-    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 30%, transparent 90%);
-}
-
-.event-card-body {
-    position: relative;
-    z-index: 1;
-    height: 100%;
+.cal-week {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    padding: 14px 16px;
+    gap: 2px;
+    padding: 9px 14px 10px;
+    min-width: 0;
 }
 
-.event-card-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
+.cal-week + .cal-week {
+    border-left: 1px solid var(--border-color);
 }
 
-.event-card-name {
-    margin: 0;
-    font-size: 0.88rem;
-    font-weight: 700;
-    line-height: 1.3;
-    color: #efefef;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+.cal-week-current {
+    background: color-mix(in srgb, var(--game-accent) 14%, transparent);
 }
 
-.event-card-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 0.62rem;
-    font-weight: 700;
-    white-space: nowrap;
+.cal-week-name {
+    font-size: 0.92rem;
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--text-primary);
 }
 
-.event-card-pill-live {
-    background: color-mix(in srgb, var(--game-accent) 25%, transparent);
+.cal-week-current .cal-week-name {
     color: var(--game-accent);
 }
 
-.event-card-pill-upcoming {
-    background: rgba(255, 255, 255, 0.1);
+.cal-week-dates {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+/* --- Event rows --- */
+.cal-rows {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    /* Week dividers continue down behind the bars, lined up with the
+       header strip's columns. */
+    background-image: linear-gradient(to right, var(--border-color) 1px, transparent 1px);
+    background-size: calc(100% / var(--weeks)) 100%;
+}
+
+.cal-row {
+    position: relative;
+    height: var(--bar-h);
+}
+
+/* Width follows the event's dates, but never so narrow the title can't
+   be read; an event starting in the last day or so of the range shifts
+   left just enough to keep the bar inside the track. */
+.cal-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: min(var(--from), calc(100% - var(--bar-min)));
+    width: max(calc(var(--to) - var(--from)), var(--bar-min));
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 12px 0 18px;
+    border-radius: 999px;
+    /* clip, not hidden: hidden would make the bar its own scroll
+       container and break the sticky title inside it. */
+    overflow: clip;
+    container-type: inline-size;
+    color: var(--text-primary);
+    background: linear-gradient(90deg,
+        color-mix(in srgb, var(--game-accent) 36%, #0c0d10),
+        color-mix(in srgb, var(--game-accent) 16%, #0c0d10) 70%);
+    border: 1px solid color-mix(in srgb, var(--game-accent) 55%, transparent);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+/* Not started yet: a quieter, dashed outline so it reads as "coming". */
+.cal-bar-upcoming {
+    background: color-mix(in srgb, var(--game-accent) 9%, var(--card-bg-raised));
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--game-accent) 40%, transparent);
+    box-shadow: none;
+}
+
+/* A bar cut off by the edge of the range gets a square end there, so it
+   doesn't look like the event starts or ends on that day. */
+.cal-bar-cont-left {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+}
+
+.cal-bar-cont-right {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
+
+/* The event's art as a silhouette behind the title: taken down to its
+   light and shade (luminosity blend) so it picks up the bar's own hue,
+   and faded out to the right before it reaches the rewards. */
+.cal-bar-art {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 65%);
+    background-size: cover;
+    background-position: center 30%;
+    mix-blend-mode: luminosity;
+    opacity: 0.55;
+    -webkit-mask-image: linear-gradient(to right, #000 30%, transparent 95%);
+    mask-image: linear-gradient(to right, #000 30%, transparent 95%);
+    pointer-events: none;
+}
+
+.cal-bar-upcoming .cal-bar-art {
+    opacity: 0.35;
+}
+
+/* Banners: the featured characters are the point, so the bar is a
+   fuller wash of the game's colour than an event's, with a brighter
+   edge - the two kinds read apart at a glance. */
+.cal-bar-banner {
+    background: linear-gradient(90deg,
+        color-mix(in srgb, var(--game-accent) 50%, #0c0d10),
+        color-mix(in srgb, var(--game-accent) 26%, #0c0d10) 75%);
+    border-color: color-mix(in srgb, var(--game-accent) 85%, #ffffff);
+}
+
+.cal-bar-banner.cal-bar-upcoming {
+    background: color-mix(in srgb, var(--game-accent) 16%, var(--card-bg-raised));
+    border-color: color-mix(in srgb, var(--game-accent) 60%, transparent);
+}
+
+/* Portraits + title. Sticks to the left edge while the track scrolls,
+   so a long bar's name stays on screen for as long as any of it is. */
+.cal-bar-lead {
+    position: sticky;
+    left: 14px;
+    z-index: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.cal-bar-banner {
+    padding-left: 8px;
+}
+
+/* Featured characters, overlapping like a hand of cards. */
+.cal-portraits {
+    display: flex;
+    flex-shrink: 0;
+}
+
+.cal-portrait {
+    width: calc(var(--bar-h) - 14px);
+    height: calc(var(--bar-h) - 14px);
+    border-radius: 50%;
+    object-fit: cover;
+    background: #08090b;
+    border: 2px solid color-mix(in srgb, var(--game-accent) 70%, #ffffff);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+.cal-portrait + .cal-portrait {
+    margin-left: -14px;
+}
+
+.cal-bar-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+/* The banner's own name (e.g. "Character Event Warp"), under the
+   featured characters' names. */
+.cal-bar-tag {
+    color: var(--text-primary);
+}
+
+.cal-bar-tag::after {
+    content: "·";
+    margin-left: 6px;
+    opacity: 0.7;
+}
+
+.cal-bar-name {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cal-bar-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: color-mix(in srgb, var(--game-accent) 30%, #ffffff);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Countdown and dates are figures, so they get the mono face; a
+   banner's name (.cal-bar-tag) stays in the body font. */
+.cal-bar-meta > span:not(.cal-bar-tag) {
+    font-family: "JetBrains Mono", monospace;
+}
+
+.cal-bar-upcoming .cal-bar-meta {
     color: var(--text-secondary);
 }
 
-.event-card-pill-ended {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text-tertiary);
+/* A banner's fill is brighter, so its tinted meta text would wash out. */
+.cal-bar-banner .cal-bar-meta {
+    color: var(--text-primary);
 }
 
-/* Deliberately high-contrast (not the usual dim secondary/tertiary
-   text) - the exact start/end dates shouldn't require squinting. */
-.event-card-dates {
-    margin-top: 4px;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: #efefef;
+.cal-bar-dates {
+    font-weight: 500;
+    opacity: 0.8;
 }
 
-/* Reserves exactly one row of chips (28px) regardless of how many
-   rewards actually fit that - events with none at all still leave the
-   same blank space rather than shrinking the card. */
-.event-reward-row {
+.cal-bar-dates::before {
+    content: "·";
+    margin-right: 6px;
+}
+
+/* One row of reward icons on the right. Icons that don't fit wrap onto
+   a second line, which the fixed height hides - so a short bar simply
+   shows fewer, starting with the special reward. */
+.cal-rewards {
+    position: relative;
+    z-index: 1;
+    flex: 0 1 auto;
+    min-width: 0;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 6px;
-    height: 28px;
-    margin-top: 10px;
+    height: var(--reward);
+    margin: 0;
+    padding: 0;
+    list-style: none;
     overflow: hidden;
 }
 
-.event-reward-chip {
+.cal-reward {
     position: relative;
     flex-shrink: 0;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border-color);
-    overflow: hidden;
+    width: var(--reward);
+    height: var(--reward);
+    border-radius: 10px;
+    background: rgba(8, 9, 11, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.event-reward-chip img {
+.cal-reward img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    padding: 3px;
+    padding: 4px;
 }
 
-.event-reward-amount {
+.cal-reward-amount {
     position: absolute;
-    right: -2px;
-    bottom: -2px;
+    right: -1px;
+    bottom: -1px;
     padding: 1px 3px;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.75);
+    border-radius: 5px 0 9px 0;
+    background: rgba(0, 0, 0, 0.8);
     font-family: "JetBrains Mono", monospace;
-    font-size: 0.52rem;
+    font-size: 0.7rem;
     font-weight: 700;
     line-height: 1.2;
     color: #efefef;
 }
 
-.event-reward-more {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 0.62rem;
-    font-weight: 700;
-    color: var(--text-tertiary);
+/* Too narrow for the title and rewards both: the title wins. */
+@container (max-width: 320px) {
+    .cal-rewards {
+        display: none;
+    }
+}
+
+/* --- Today marker --- */
+.cal-today {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--at);
+    z-index: 2;
+    width: 0;
+    pointer-events: none;
+}
+
+.cal-today::before {
+    content: "";
+    position: absolute;
+    top: 20px;
+    bottom: 0;
+    left: -1px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--today);
+    box-shadow: 0 0 0 1px rgba(8, 9, 11, 0.45);
+}
+
+/* Dot at the foot of the line, so it reads as a marker, not a border. */
+.cal-today::after {
+    content: "";
+    position: absolute;
+    bottom: -4px;
+    left: -4px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--today);
+}
+
+.cal-today-label {
+    position: absolute;
+    top: 0;
+    left: -12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 576px) {
+    .cal-scroll {
+        --cal-gutter: 14px;
+    }
+
+    .cal-track {
+        --week-min: 150px;
+        --bar-h: 56px;
+        --bar-min: 170px;
+        --reward: 34px;
+    }
+
+    .cal-bar-name {
+        font-size: 0.9rem;
+    }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .cal-bar-art {
+        display: none;
+    }
 }
 
 /* --- Footer --- */
@@ -1490,9 +2239,6 @@ footer {
         padding: 10px 14px;
     }
 
-    .settings-status {
-        grid-template-columns: 1fr;
-    }
 
     .quick-pill-icon {
         width: 26px;
@@ -1500,7 +2246,7 @@ footer {
     }
 
     .quick-pill-count {
-        font-size: 0.66rem;
+        font-size: 0.7rem;
     }
 
     .game-header {
@@ -1520,7 +2266,7 @@ footer {
     }
 
     .type-tab {
-        font-size: 0.64rem;
+        font-size: 0.7rem;
         padding: 7px 8px;
     }
 
@@ -1548,15 +2294,15 @@ footer {
     .gw-pip {
         width: 22px;
         height: 22px;
-        font-size: 0.62rem;
+        font-size: 0.7rem;
     }
 
     .gw-footer {
-        font-size: 0.62rem;
+        font-size: 0.7rem;
     }
 
     .sub-nav {
-        font-size: 0.66rem;
+        font-size: 0.72rem;
     }
 
     footer {
@@ -1567,6 +2313,6 @@ footer {
         grid-template-columns: 1fr 1fr;
         column-gap: 12px;
         row-gap: 3px;
-        font-size: 0.62rem;
+        font-size: 0.7rem;
     }
 }

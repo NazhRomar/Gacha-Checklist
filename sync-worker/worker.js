@@ -102,12 +102,17 @@ async function handleState(request, env, cors, rawPin) {
     return new Response("Method not allowed", { status: 405, headers: cors });
 }
 
-// A push-subscription record: one per device, independent of any sync
-// PIN. `resetAt`/`checkpoints[].at` are absolute timestamps the CLIENT
-// resolved from its own local time (the worker never does timezone math -
-// see the client's refreshPushSchedule()). `sentFor` tracks what's
-// already been notified so a refresh (which re-sends the whole record)
-// never re-fires something already sent.
+// A push-subscription record: one per device, independent of any sync PIN.
+//
+// Current format (version 2): the client sends `occurrences` - every
+// reminder due in the next ~2 weeks, as absolute timestamps it resolved from
+// its own local time (the worker never does timezone math), each with a
+// stable `key`. `sent` remembers which keys already went out, so a refresh
+// (which re-sends the whole list) never re-fires one.
+//
+// Legacy format (before reminders were configurable): `prefs` + `resetAt` +
+// `checkpoints`. Still handled so a browser running an older cached copy of
+// the site keeps working until it updates.
 async function handlePush(request, env, cors, rawDeviceId) {
     const deviceId = decodeURIComponent(rawDeviceId);
     if (!DEVICE_ID_RE.test(deviceId)) {
@@ -129,27 +134,10 @@ async function handlePush(request, env, cors, rawDeviceId) {
 
         const existingRaw = await env.SYNC_KV.get(key);
         const existing = existingRaw ? JSON.parse(existingRaw) : null;
-        const subscription = incoming.subscription || existing?.subscription;
-        if (!subscription || !subscription.endpoint) {
+        const record = mergePushRecord(existing, incoming, Date.now());
+        if (!record) {
             return new Response("Missing subscription", { status: 400, headers: cors });
         }
-
-        // Match incoming checkpoints to existing ones by time-of-day string so
-        // a refresh (new `at` for the next occurrence) doesn't wipe out
-        // today's `sentFor` unless the resolved timestamp actually changed.
-        const checkpoints = (incoming.checkpoints || []).map((cp) => {
-            const prev = existing?.checkpoints?.find((e) => e.time === cp.time);
-            return { time: cp.time, at: cp.at, sentFor: prev && prev.at === cp.at ? prev.sentFor : null };
-        });
-
-        const record = {
-            subscription,
-            prefs: incoming.prefs || existing?.prefs || {},
-            resetAt: incoming.resetAt || existing?.resetAt || {},
-            sentFor: existing?.sentFor || {},
-            checkpoints,
-            dailyProgressPct: incoming.dailyProgressPct ?? existing?.dailyProgressPct ?? 0,
-        };
         await env.SYNC_KV.put(key, JSON.stringify(record));
         return new Response(JSON.stringify({ ok: true }), {
             status: 200,
@@ -168,17 +156,141 @@ async function handlePush(request, env, cors, rawDeviceId) {
     return new Response("Method not allowed", { status: 405, headers: cors });
 }
 
-// --- Scheduled push sending ---
+// --- Push records (pure helpers, exported for the tests in /tests) ---
 
-// Below this daily-completion percentage, a check-in checkpoint fires a
-// nudge. Not user-configurable (yet) - one named constant to tune later.
-const NUDGE_THRESHOLD_PCT = 20;
+// Below this daily-completion percentage, an "only if dailies unfinished"
+// reminder fires. Keep in sync with NUDGE_THRESHOLD_PCT in lib/reminders.js.
+export const NUDGE_THRESHOLD_PCT = 20;
+const MAX_OCCURRENCES = 500;
+// How long a sent key is remembered (the client only sends future ones, so
+// this just needs to outlast clock skew between the client and the worker).
+const SENT_KEEP_MS = 3 * 86400000;
+// An occurrence this far past due (e.g. the worker was down) is dropped
+// silently instead of arriving hours late.
+export const STALE_MS = 2 * 3600000;
 
 const RESET_MESSAGES = {
     daily: "Daily reset is here - commissions, resin, and dailies are ready.",
     weekly: "Weekly reset is here - trounce domains and weekly bosses are up.",
     monthly: "Monthly reset is here - monthly tasks are ready.",
 };
+
+function pruneSent(sent, now) {
+    const out = {};
+    for (const [k, at] of Object.entries(sent || {})) {
+        if (typeof at === "number" && at >= now - SENT_KEEP_MS) out[k] = at;
+    }
+    return out;
+}
+
+// Combines what's stored with a PUT body. Returns null if there's no usable
+// push subscription in either.
+export function mergePushRecord(existing, incoming, now) {
+    const subscription = incoming.subscription || existing?.subscription;
+    if (!subscription || !subscription.endpoint) return null;
+
+    if (Array.isArray(incoming.occurrences)) {
+        const occurrences = incoming.occurrences
+            .filter((o) => o && typeof o.key === "string" && Number.isFinite(o.at))
+            .slice(0, MAX_OCCURRENCES)
+            .map((o) => ({
+                key: o.key.slice(0, 100),
+                at: o.at,
+                title: String(o.title || "Gacha Checklist").slice(0, 100),
+                body: String(o.body || "").slice(0, 300),
+                onlyIfBehind: !!o.onlyIfBehind,
+            }));
+        return {
+            version: 2,
+            subscription,
+            occurrences,
+            sent: pruneSent(existing?.sent, now),
+            dailyProgressPct: incoming.dailyProgressPct ?? existing?.dailyProgressPct ?? 0,
+        };
+    }
+
+    // Legacy format. Match incoming checkpoints to existing ones by
+    // time-of-day string so a refresh (new `at` for the next occurrence)
+    // doesn't wipe out today's `sentFor` unless the timestamp changed.
+    const checkpoints = (incoming.checkpoints || []).map((cp) => {
+        const prev = existing?.checkpoints?.find((e) => e.time === cp.time);
+        return { time: cp.time, at: cp.at, sentFor: prev && prev.at === cp.at ? prev.sentFor : null };
+    });
+    return {
+        subscription,
+        prefs: incoming.prefs || existing?.prefs || {},
+        resetAt: incoming.resetAt || existing?.resetAt || {},
+        sentFor: existing?.sentFor || {},
+        checkpoints,
+        dailyProgressPct: incoming.dailyProgressPct ?? existing?.dailyProgressPct ?? 0,
+    };
+}
+
+// What's due for a record at `now`, WITHOUT changing it. Each item has a
+// `notification` to send, or null when it should just be marked done
+// (an "only if unfinished" reminder while progress is fine, or a stale one).
+export function computeDue(record, now) {
+    const behindNow = (record.dailyProgressPct ?? 100) < NUDGE_THRESHOLD_PCT;
+
+    if (Array.isArray(record.occurrences)) {
+        const sent = record.sent || {};
+        return record.occurrences
+            .filter((o) => o.at <= now && !(o.key in sent))
+            .map((o) => {
+                const skip = now - o.at > STALE_MS || (o.onlyIfBehind && !behindNow);
+                return {
+                    kind: "occurrence",
+                    key: o.key,
+                    at: o.at,
+                    notification: skip ? null : { title: o.title, body: o.body, tag: o.key.split("@")[0] },
+                };
+            });
+    }
+
+    const due = [];
+    for (const type of ["daily", "weekly", "monthly"]) {
+        const at = record.resetAt?.[type];
+        if (record.prefs?.[type] && at && at <= now && record.sentFor?.[type] !== at) {
+            due.push({ kind: "reset", type, at, notification: { title: "Gacha Checklist", body: RESET_MESSAGES[type], tag: `reset-${type}` } });
+        }
+    }
+    if (record.prefs?.nudges && Array.isArray(record.checkpoints)) {
+        record.checkpoints.forEach((cp, index) => {
+            if (cp.at <= now && cp.sentFor !== cp.at) {
+                due.push({
+                    kind: "checkpoint",
+                    index,
+                    at: cp.at,
+                    notification: behindNow
+                        ? { title: "Gacha Checklist", body: "You still have unfinished dailies today.", tag: "nudge" }
+                        : null,
+                });
+            }
+        });
+    }
+    return due;
+}
+
+// Records that a due item was handled (sent, or skipped on purpose).
+export function markResolved(record, item) {
+    if (item.kind === "occurrence") {
+        record.sent = { ...record.sent, [item.key]: item.at };
+    } else if (item.kind === "reset") {
+        record.sentFor = { ...record.sentFor, [item.type]: item.at };
+    } else {
+        record.checkpoints[item.index].sentFor = item.at;
+    }
+}
+
+// Drops occurrences already handled and sent keys too old to matter.
+export function compactRecord(record, now) {
+    if (!Array.isArray(record.occurrences)) return record;
+    record.sent = pruneSent(record.sent, now);
+    record.occurrences = record.occurrences.filter((o) => !(o.key in record.sent));
+    return record;
+}
+
+// --- Scheduled push sending ---
 
 async function runScheduledPushes(env) {
     const vapidPrivateJwk = JSON.parse(env.VAPID_PRIVATE_KEY);
@@ -203,31 +315,11 @@ async function processOneRecord(env, key, now, vapidPrivateJwk) {
         return;
     }
 
-    // Figure out what's due WITHOUT mutating `record` yet - sentFor only
-    // gets written after a confirmed send, so a transient failure (network
-    // blip, push service hiccup) retries on the next tick instead of being
+    // Figure out what's due WITHOUT mutating `record` yet - it only gets
+    // marked after a confirmed send, so a transient failure (network blip,
+    // push service hiccup) retries on the next tick instead of being
     // silently marked "sent" and lost forever.
-    const due = [];
-    for (const type of ["daily", "weekly", "monthly"]) {
-        const at = record.resetAt?.[type];
-        if (record.prefs?.[type] && at && at <= now && record.sentFor?.[type] !== at) {
-            due.push({ kind: "reset", type, at, notification: { title: "Gacha Checklist", body: RESET_MESSAGES[type], tag: `reset-${type}` } });
-        }
-    }
-    if (record.prefs?.nudges && Array.isArray(record.checkpoints)) {
-        for (const cp of record.checkpoints) {
-            if (cp.at <= now && cp.sentFor !== cp.at) {
-                const shouldNotify = (record.dailyProgressPct ?? 100) < NUDGE_THRESHOLD_PCT;
-                due.push({
-                    kind: "checkpoint",
-                    cp,
-                    notification: shouldNotify
-                        ? { title: "Gacha Checklist", body: "You still have unfinished dailies today.", tag: "nudge" }
-                        : null,
-                });
-            }
-        }
-    }
+    const due = computeDue(record, now);
 
     let changed = false;
     for (const item of due) {
@@ -245,19 +337,15 @@ async function processOneRecord(env, key, now, vapidPrivateJwk) {
                 continue; // network error - leave sentFor unset, retry next tick
             }
         }
-        // Either the send succeeded, or (checkpoint case) progress was above
-        // threshold so there was nothing to send - either way this
-        // occurrence is resolved and shouldn't be re-evaluated later.
-        if (item.kind === "reset") {
-            record.sentFor = { ...record.sentFor, [item.type]: item.at };
-        } else {
-            item.cp.sentFor = item.cp.at;
-        }
+        // Either the send succeeded, or there was deliberately nothing to
+        // send - either way this occurrence is resolved and shouldn't be
+        // re-evaluated later.
+        markResolved(record, item);
         changed = true;
     }
 
     if (changed) {
-        await env.SYNC_KV.put(key, JSON.stringify(record));
+        await env.SYNC_KV.put(key, JSON.stringify(compactRecord(record, now)));
     }
 }
 
