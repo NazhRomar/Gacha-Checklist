@@ -1,3 +1,13 @@
+// The task list for each game. The Android app also fetches this file from
+// the website (see lib/game-data.js), so edits here reach the app without a
+// new APK once they're pushed. Two rules for that:
+//   - Add new tasks at the END of a list: checkmarks and hidden items are
+//     saved by position. Renaming a task in place is fine.
+//   - DATA_FORMAT says which layout this file uses. Bump it (and
+//     SUPPORTED_DATA_FORMAT in lib/game-data.js) only for a change older
+//     apps can't handle, like a new kind of task or a new game.
+export const DATA_FORMAT = 1;
+
 export const games = [
     {
         id: "gi",
@@ -18,13 +28,16 @@ export const games = [
             "Furnishings", "Realm Depot", "Traveling Salesman",
         ],
         monthly: ["Stardust Exchange"],
-        // Spiral Abyss and Imaginarium Theater alternate month to month (only
-        // one is actually playable in a given patch), each on its own reset
-        // cadence - see the dedicated reset checks in script.js. Both show
-        // here regardless of which is currently live; use whichever applies.
+        // Endgame modes, all running at the same time on their own cycles:
+        // Spiral Abyss (new season on the 16th), Imaginarium Theater (the
+        // 1st) and Stygian Onslaught (~5-week periods that follow the
+        // version schedule, so its reset comes from the live calendar).
+        // See the reset checks in script.js. Append new ones at the end:
+        // checked/hidden state is keyed by position.
         abyss: [
             { label: "Spiral Abyss", optional: true },
             { label: "Imaginarium Theater", optional: true },
+            { label: "Stygian Onslaught", optional: true },
         ],
     },
     {

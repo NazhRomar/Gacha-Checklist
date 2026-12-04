@@ -58,6 +58,22 @@ Rerun `npm run android:sync` after changing any web file (`index.html`,
 `script.js`, `styles.css`, `data.js`, `lib/`, `images/`). `www/` is generated,
 so don't edit it directly.
 
+**Task list changes don't need a new APK.** The app fetches `data.js` from the
+website (in the background, when opened and when switched back to), keeps the
+last good copy for offline use, and falls back to the copy built into the APK.
+Push the change to `main` and phones pick it up on their next open. Two rules:
+
+- Add new tasks at the **end** of a list. Checkmarks and hidden items are
+  saved by position, so inserting one in the middle shifts them. Renaming a
+  task in place is fine.
+- A list the app can't use (a game added or removed, a task the code looks
+  up by name gone, or a higher `DATA_FORMAT`) is ignored, and the app keeps
+  the list it has. Bump `DATA_FORMAT` in `data.js` and `lib/game-data.js`
+  together only when older apps couldn't handle the change; that one does
+  need a new APK.
+
+Changes to anything else (code, styles, icons) still need a new APK.
+
 ## Tests
 
 The scheduling, reset-time and item logic lives in `lib/` (plain ES modules, no

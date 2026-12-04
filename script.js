@@ -1,5 +1,5 @@
-import { games } from './data.js';
-import { getReset, gameDay, mondayIndex, DAY_MS } from './lib/time.js';
+import { games as bundledGames } from './data.js';
+import { getReset, gameDay, mondayIndex, abyssSeasonStart, DAY_MS } from './lib/time.js';
 import {
     defaultHiddenIds, taskCounts as taskCountsFor, dailyProgressPct as dailyProgressPctFor,
     toggleHidden, setListVisible, resetGameItems, listIds, taskLabel, TYPE_KEYS,
@@ -9,11 +9,98 @@ import {
     newReminderId, MAX_CUSTOM_REMINDERS, DAY_NAMES, NUDGE_THRESHOLD_PCT,
 } from './lib/reminders.js';
 import { icon as svgIcon } from './lib/icons.js';
+import { REMOTE_DATA_URL, gameDataProblem, sameGameData } from './lib/game-data.js';
 
 // True inside the Android app (Capacitor), false on the website. The app
 // bundles its files locally, so it skips the service worker, and it uses
 // on-device notifications instead of Web Push (see "Native notifications").
 const IS_NATIVE_APP = !!window.Capacitor?.isNativePlatform?.();
+
+// --- Task list ---
+// The website always uses its own data.js. The Android app starts with the
+// last list it fetched from the website (or the one built into the APK), so
+// startup never waits on the network, then checks the website for a newer
+// one in the background - at launch and whenever the app comes back to the
+// front, at most every 10 minutes. A newer list is applied straight away if
+// it arrives in the first few seconds, otherwise the next time the app is
+// reopened or switched back to. See lib/game-data.js for what makes a
+// fetched list safe to use.
+const GAME_DATA_KEY = "gacha_game_data";      // { text, fetchedAt }
+const GAME_DATA_RELOAD_KEY = "gacha_game_data_reloaded";
+const GAME_DATA_CHECK_EVERY = 10 * 60 * 1000;
+const GAME_DATA_APPLY_NOW_WINDOW = 4000;
+
+async function importGameData(text) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+    try {
+        return await import(url);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+async function loadSavedGameData() {
+    let saved = null;
+    try {
+        saved = JSON.parse(localStorage.getItem(GAME_DATA_KEY));
+    } catch (e) { /* treated as nothing saved */ }
+    if (!saved || typeof saved.text !== "string") return bundledGames;
+    try {
+        const mod = await importGameData(saved.text);
+        const problem = gameDataProblem(mod, bundledGames);
+        if (!problem) return mod.games;
+        console.warn("Saved task list can't be used:", problem);
+    } catch (e) {
+        console.warn("Saved task list failed to load:", e);
+    }
+    localStorage.removeItem(GAME_DATA_KEY);
+    return bundledGames;
+}
+
+const games = IS_NATIVE_APP ? await loadSavedGameData() : bundledGames;
+
+let gameDataCheckedAt = 0;
+let gameDataPending = false;
+
+// Reloads to pick up a newer list - but at most once a minute, so a list
+// that somehow fails after the reload can't put the app in a reload loop.
+function applyNewGameData() {
+    const last = Number(sessionStorage.getItem(GAME_DATA_RELOAD_KEY)) || 0;
+    if (Date.now() - last < 60000) return;
+    sessionStorage.setItem(GAME_DATA_RELOAD_KEY, String(Date.now()));
+    location.reload();
+}
+
+async function checkForNewGameData() {
+    if (Date.now() - gameDataCheckedAt < GAME_DATA_CHECK_EVERY) return;
+    gameDataCheckedAt = Date.now();
+    try {
+        const res = await fetch(REMOTE_DATA_URL, { cache: "no-store" });
+        if (!res.ok) return;
+        const text = await res.text();
+        const mod = await importGameData(text);
+        const problem = gameDataProblem(mod, bundledGames);
+        if (problem) {
+            console.warn("The website's task list can't be used:", problem);
+            return;
+        }
+        if (sameGameData(mod.games, games)) return;
+        localStorage.setItem(GAME_DATA_KEY, JSON.stringify({ text, fetchedAt: Date.now() }));
+        gameDataPending = true;
+        if (performance.now() < GAME_DATA_APPLY_NOW_WINDOW && document.visibilityState === "visible") applyNewGameData();
+    } catch (e) {
+        // Offline or the site is down: keep the list we have.
+    }
+}
+
+if (IS_NATIVE_APP) {
+    checkForNewGameData();
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        if (gameDataPending) applyNewGameData();
+        else checkForNewGameData();
+    });
+}
 
 // The offline/app status line lives on Settings > General, which is rebuilt
 // on every render - so the latest text is kept here and re-rendered with it.
@@ -683,7 +770,7 @@ const BANNER_CACHE_MAX_AGE = 15 * 60 * 1000;
 // more minutes after a code update goes live, since the cache is still
 // "fresh" from the code's perspective - a version mismatch here forces an
 // immediate re-fetch instead of waiting on that window to expire.
-const BANNER_CACHE_VERSION = 6;
+const BANNER_CACHE_VERSION = 7;
 
 function loadBannerCache() {
     try {
@@ -797,10 +884,18 @@ const HSR_CHALLENGE_TYPE_NAMES = {
     ChallengeTypeStory: "Pure Fiction",
 };
 
+// GI's API files Stygian Onslaught under events (type ActTypeHardChallenge)
+// rather than challenges, so it's pulled across from there.
+const GI_EVENT_CHALLENGE_TYPES = ["ActTypeHardChallenge"];
+
 function normalizeChallenges(gameKey, raw) {
     const seen = {};
     const keyCount = {};
-    return (raw.challenges || []).map(c => {
+    const list = [
+        ...(raw.challenges || []),
+        ...(gameKey === "gi" ? (raw.events || []).filter(e => GI_EVENT_CHALLENGE_TYPES.includes(e.type_name)) : []),
+    ];
+    return list.map(c => {
         let label = c.name;
         if (gameKey === "hsr") {
             const base = HSR_CHALLENGE_TYPE_NAMES[c.type_name] || c.name;
@@ -828,11 +923,20 @@ function normalizeChallenges(gameKey, raw) {
 // off of (unlike GI's Abyss/Theater), so instead this notices when a
 // challenge's own start time changes - meaning a new cycle began - and
 // clears that specific checkbox then, rather than on any calendar cadence.
+// GI's Stygian Onslaught works the same way: its periods follow the
+// version schedule, not the calendar. Abyss and Theater have their own
+// date-based checks (see the reset checks near the end of this file).
+const GI_START_TRACKED = ["Stygian Onslaught"];
+
 function reconcileChallengeChecks(gid, challenges) {
-    if (gid === "gi") return; // GI's Abyss/Theater use their own reset checks
     let changed = false;
     challenges.forEach(c => {
-        const key = `${gid}-a-${c.key}`;
+        let key = `${gid}-a-${c.key}`;
+        if (gid === "gi") {
+            const label = GI_START_TRACKED.find(l => GI_ABYSS_API_NAMES[l] === c.name);
+            if (!label) return;
+            key = `gi-a-${games.find(g => g.id === "gi").abyss.findIndex(t => t.label === label)}`;
+        }
         if (state.challengeStarts[key] !== c.startTime) {
             delete state.checked[key];
             state.challengeStarts[key] = c.startTime;
@@ -1190,14 +1294,15 @@ const GI_ABYSS_IDX = GI.abyss.findIndex(t => (typeof t === "string" ? t : t.labe
 const GI_THEATER_IDX = GI.abyss.findIndex(t => (typeof t === "string" ? t : t.label) === "Imaginarium Theater");
 
 // The live calendar API calls Spiral Abyss "Abyssal Moon Spire" internally;
-// Imaginarium Theater's name matches ours already.
+// the other names match ours already.
 const GI_ABYSS_API_NAMES = {
     "Spiral Abyss": "Abyssal Moon Spire",
     "Imaginarium Theater": "Imaginarium Theater",
+    "Stygian Onslaught": "Stygian Onslaught",
 };
 
-// Games with a live-service "Challenge" tab. GI's two challenges (Spiral
-// Abyss, Imaginarium Theater) are fixed, perennial mode names, so they're
+// Games with a live-service "Challenge" tab. GI's challenges (Spiral Abyss,
+// Imaginarium Theater, Stygian Onslaught) are fixed mode names, so they're
 // real checklist items in data.js with their own checked/hidden state.
 // HSR and ZZZ's endgame challenges rotate their specific name every cycle
 // (e.g. "Celestial Lupine" this cycle, something else next), so there's no
@@ -1700,22 +1805,6 @@ function updateLiveText() {
         const hoursLeft = Math.floor((msLeft % 86400000) / 3600000);
         gwTimer.innerText = `Resets in ${daysLeft}d ${hoursLeft}h`;
     }
-}
-
-// Spiral Abyss flips its lineup/blessings twice a month - the 1st and the
-// 16th, both at 4am - unlike the other cadences above, which are all "next
-// boundary minus a fixed interval". A half-month has no fixed length, so
-// this finds the most recent boundary directly instead.
-function currentAbyssPeriodStart(now = new Date()) {
-    const boundaries = [];
-    for (const monthOffset of [-1, 0]) {
-        boundaries.push(
-            new Date(now.getFullYear(), now.getMonth() + monthOffset, 1, 4, 0, 0, 0),
-            new Date(now.getFullYear(), now.getMonth() + monthOffset, 16, 4, 0, 0, 0),
-        );
-    }
-    const past = boundaries.filter(b => b.getTime() <= now.getTime());
-    return Math.max(...past.map(b => b.getTime()));
 }
 
 // --- Settings page ---
@@ -2251,17 +2340,17 @@ if (state.lastM < currentMonthlyReset.getTime()) {
     window.save(true);
 }
 
-// 4. Spiral Abyss Reset Check (1st & 16th, 4am - see currentAbyssPeriodStart)
-const abyssPeriodStart = currentAbyssPeriodStart();
-if (state.lastAbyss < abyssPeriodStart) {
+// 4. Spiral Abyss Reset Check (the 16th, 4am - see abyssSeasonStart)
+const abyssStart = abyssSeasonStart();
+if (state.lastAbyss < abyssStart) {
     delete state.checked[`gi-a-${GI_ABYSS_IDX}`];
-    state.lastAbyss = abyssPeriodStart;
+    state.lastAbyss = abyssStart;
     window.save(true);
 }
 
-// 5. Imaginarium Theater Reset Check - flips monthly on the 1st, same
-// boundary as the Monthly check above, since Theater and Abyss alternate
-// month to month but both reset on a month-aligned cadence.
+// 5. Imaginarium Theater Reset Check - a new season on the 1st, 4am, the
+// same boundary as the Monthly check above. It runs alongside Spiral Abyss,
+// which has its own season on the 16th.
 if (state.lastTheater < currentMonthlyReset.getTime()) {
     delete state.checked[`gi-a-${GI_THEATER_IDX}`];
     state.lastTheater = currentMonthlyReset.getTime();

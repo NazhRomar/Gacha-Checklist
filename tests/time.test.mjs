@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     getReset, stepReset, resetsFromCurrent, gameDay, mondayIndex, isValidHHMM,
-    hhmmToMinutes, minutesToHHMM, dateKey, seededRandom,
+    hhmmToMinutes, minutesToHHMM, dateKey, seededRandom, abyssSeasonStart,
 } from "../lib/time.js";
 
 const local = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi);
@@ -72,4 +72,15 @@ test("seededRandom is stable per seed, in [0, 1), and varies by seed", () => {
         values.add(v);
     }
     assert.ok(values.size > 45);
+});
+
+test("Spiral Abyss season starts on the 16th at 4am, not on the 1st", () => {
+    // Early in the month -> still last month's season (the 1st is not a reset).
+    assert.equal(abyssSeasonStart(local(2026, 12, 4, 12)), local(2026, 11, 16, 4).getTime());
+    assert.equal(abyssSeasonStart(local(2026, 12, 1, 5)), local(2026, 11, 16, 4).getTime());
+    // The 16th: before 4am is still the old season, from 4am the new one.
+    assert.equal(abyssSeasonStart(local(2026, 12, 16, 3, 59)), local(2026, 11, 16, 4).getTime());
+    assert.equal(abyssSeasonStart(local(2026, 12, 16, 4)), local(2026, 12, 16, 4).getTime());
+    // Across the new year.
+    assert.equal(abyssSeasonStart(local(2027, 1, 10)), local(2026, 12, 16, 4).getTime());
 });
