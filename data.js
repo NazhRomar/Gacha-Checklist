@@ -6,7 +6,9 @@
 //   - DATA_FORMAT says which layout this file uses. Bump it (and
 //     SUPPORTED_DATA_FORMAT in lib/game-data.js) only for a change older
 //     apps can't handle, like a new kind of task or a new game.
-export const DATA_FORMAT = 1;
+//     Format 2: Petit Planet, and `resetHour` (when a game's day resets,
+//     0-23 local time; 4 if left out).
+export const DATA_FORMAT = 2;
 
 export const games = [
     {
@@ -85,5 +87,27 @@ export const games = [
         ],
         weekly: ["Ridu Weekly", "Notorious Hunt", "Hollow Zero"],
         monthly: ["Fading Signal", "Bangbuck", "Scott Outpost | Logistic Shop"],
+    },
+    {
+        id: "pp",
+        name: "Petit Planet",
+        badge: "PP", icon: "pp-icon.png",
+        style: "pp-theme",
+        // Resets at 6am, two hours after the others. No weekly or monthly
+        // lists: a game without one simply doesn't get that tab.
+        resetHour: 6,
+        daily: [
+            "Mailbox",
+            "Footprints",
+            "Daily Drifting Star",
+            "Crops",
+            "Neighbor Chats & Gifts",
+            "Archiboo",
+            "Lumi Mart",
+            "Glenn's Shop",
+            "Stardash Orders",
+            "Galactic Bazaar",
+            { label: "Starsea Voyage", optional: true },
+        ],
     },
 ];

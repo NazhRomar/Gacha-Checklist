@@ -1,13 +1,15 @@
 import { games as bundledGames } from './data.js';
-import { getReset, gameDay, mondayIndex, abyssSeasonStart, DAY_MS } from './lib/time.js';
+import { getReset, currentReset, gameDay, mondayIndex, abyssSeasonStart, resetHourOf, RESET_HOUR, DAY_MS } from './lib/time.js';
+import { dueResets, resetKey, legacyResetField } from './lib/resets.js';
 import {
     defaultHiddenIds, taskCounts as taskCountsFor, dailyProgressPct as dailyProgressPctFor,
-    toggleHidden, setListVisible, resetGameItems, listIds, taskLabel, TYPE_KEYS,
+    toggleHidden, setListVisible, resetGameItems, listIds, taskLabel, TYPE_KEYS, progressByGame,
 } from './lib/items.js';
 import {
     migratePushCfg, buildOccurrences, validateReminder, describeReminder, customReminder,
-    newReminderId, MAX_CUSTOM_REMINDERS, DAY_NAMES, NUDGE_THRESHOLD_PCT,
+    newReminderId, reminderList, gameHasList, usesDays, MAX_CUSTOM_REMINDERS, MAX_HOURS_BEFORE, DAY_NAMES,
 } from './lib/reminders.js';
+import { resolveCheck, listWords } from './lib/notify-text.js';
 import { icon as svgIcon } from './lib/icons.js';
 import { REMOTE_DATA_URL, gameDataProblem, sameGameData } from './lib/game-data.js';
 
@@ -184,6 +186,10 @@ const DEFAULT_STATE = {
     activeGame: null,
     activeType: "d",
     appTab: "checklist",
+    // When each game's Daily/Weekly/Monthly list was last reset, keyed
+    // "<gid>-<type>" (see lib/resets.js). lastD/lastW/lastM are the older
+    // shared versions, still kept for the 4am games.
+    lastResets: {},
     lastD: 0,
     lastW: 0,
     lastM: 0,
@@ -207,7 +213,23 @@ const DEFAULT_STATE = {
     rs: null,
 };
 
+// The games that existed before state.seenGames was added.
+const GAMES_BEFORE_SEEN = ["gi", "hi3", "hsr", "zzz"];
+
 function normalizeState(merged) {
+    // A game added since this checklist was last saved starts with its
+    // optional items hidden, like a fresh install. A state that was never
+    // saved already has every game's defaults in `hidden`.
+    if (!Array.isArray(merged.seenGames)) {
+        merged.seenGames = merged.upTs ? [...GAMES_BEFORE_SEEN] : games.map(g => g.id);
+    }
+    const newGames = games.filter(g => !merged.seenGames.includes(g.id));
+    if (newGames.length) {
+        merged.hidden = [...merged.hidden, ...defaultHiddenIds(newGames)];
+        merged.seenGames = [...merged.seenGames, ...newGames.map(g => g.id)];
+    }
+    if (!merged.lastResets || typeof merged.lastResets !== "object") merged.lastResets = {};
+
     if (!Array.isArray(merged.gwDays) || merged.gwDays.length !== 7) {
         merged.gwDays = [...DEFAULT_STATE.gwDays];
     } else if (typeof merged.gwDays[0] === "boolean") {
@@ -469,10 +491,91 @@ function pushEndpoint(deviceId) {
     return `${loadSyncCfg().workerUrl}/push/${encodeURIComponent(deviceId)}`;
 }
 
-// Sums done/total across shown games' visible *daily* tasks - what the
-// "only if dailies unfinished" reminders check against.
+// Sums done/total across shown games' visible *daily* tasks. Only sent for
+// a Worker that hasn't been updated yet (it checks "only if unfinished"
+// reminders against this one number).
 function dailyProgressPct() {
     return dailyProgressPctFor(games, state);
+}
+
+// The games reminders can cover: the ones shown on the checklist.
+function reminderGames() {
+    return games.filter(g => !state.hidden.includes(g.id));
+}
+
+function gameNames() {
+    return Object.fromEntries(games.map(g => [g.id, { name: g.name, badge: g.badge }]));
+}
+
+// The games a reminder's game buttons offer: shown games, not turned off
+// for notifications, that have the list it's about (or, for "Challenge
+// ending", a Challenge tab).
+function eligibleGames(r, cfg = loadPushCfg()) {
+    const list = reminderList(r);
+    return reminderGames().filter(g => !cfg.offGames.includes(g.id)
+        && (list === null ? gameHasChallengeTab(g) : gameHasList(g, list)));
+}
+
+function addMonth(ms) {
+    const d = new Date(ms);
+    d.setMonth(d.getMonth() + 1);
+    return d.getTime();
+}
+
+// Challenge tab seasons that haven't ended yet, for the "Challenge ending"
+// reminder: [{ gid, id, name, endTime }], `id` being the checkbox's id.
+// Spiral Abyss and Imaginarium Theater are on fixed dates, so this season
+// and the next are both known; the rest come from the live calendar's
+// cached dates (the current season only).
+function challengeSeasons(now = Date.now()) {
+    if (!state.challengeEnabled) return [];
+    const out = [];
+    const add = (gid, id, name, endTime) => {
+        if (state.hidden.includes(gid) || state.hidden.includes(id)) return;
+        if (Number.isFinite(endTime) && endTime > now) out.push({ gid, id, name, endTime });
+    };
+    const abyssEnd = addMonth(abyssSeasonStart(new Date(now)));
+    const theaterEnd = getReset("m", new Date(now));
+    [abyssEnd, addMonth(abyssEnd)].forEach(end => add("gi", `gi-a-${GI_ABYSS_IDX}`, "Spiral Abyss", end));
+    [theaterEnd, addMonth(theaterEnd)].forEach(end => add("gi", `gi-a-${GI_THEATER_IDX}`, "Imaginarium Theater", end));
+
+    const cache = loadBannerCache();
+    GI_START_TRACKED.forEach(label => {
+        const c = (cache.gi?.challenges || []).find(x => x.name === GI_ABYSS_API_NAMES[label]);
+        if (c) add("gi", `gi-a-${GI.abyss.findIndex(t => t.label === label)}`, label, c.endTime);
+    });
+    ["hsr", "zzz"].forEach(gid => {
+        (cache[gid]?.challenges || []).forEach(c => add(gid, `${gid}-a-${c.key}`, c.name, c.endTime));
+    });
+    return out;
+}
+
+// What reminders check against (see lib/notify-text.js): each shown game's
+// progress per list, and which challenges are checked off - each until its
+// current season ends, so last season's tick doesn't count for the next.
+function progressSnapshot(now = new Date()) {
+    const challenges = {};
+    challengeSeasons(now.getTime())
+        .sort((a, b) => a.endTime - b.endTime)
+        .forEach(c => {
+            if (state.checked[c.id] && !(c.id in challenges)) challenges[c.id] = c.endTime;
+        });
+    return { games: progressByGame(games, state, now), challenges };
+}
+
+// Opens the checklist on a game - where a tapped notification lands.
+function openGameFromNotification(gid) {
+    if (!games.some(g => g.id === gid) || state.hidden.includes(gid)) return;
+    state.activeGame = gid;
+    state.appTab = "checklist";
+    window.save();
+    buildDashboard();
+}
+
+if (!IS_NATIVE_APP && "serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (e) => {
+        if (e.data && e.data.type === "open-game") openGameFromNotification(e.data.game);
+    });
 }
 
 let pushUpdateTimer = null;
@@ -486,8 +589,11 @@ async function pushSubscribeUpdate(overrides = {}) {
     const workerUrl = loadSyncCfg().workerUrl;
     if (!workerUrl) return;
 
+    const now = new Date();
     const body = {
-        occurrences: buildOccurrences(cfg, { days: WEB_DAYS_AHEAD, evaluateCondition: false }),
+        occurrences: buildOccurrences(cfg, { now, days: WEB_DAYS_AHEAD, games: reminderGames(), challenges: challengeSeasons(now.getTime()) }),
+        progress: progressSnapshot(now),
+        names: gameNames(),
         dailyProgressPct: dailyProgressPct(),
         ...overrides,
     };
@@ -503,8 +609,10 @@ async function pushSubscribeUpdate(overrides = {}) {
 }
 
 // Debounced the same way scheduleSyncPush() is - called from window.save()
-// so the Worker's copy of "how much progress today" stays fresh while the
-// app is actually open, without a request on every single checkbox click.
+// so the Worker's copy of each game's progress stays fresh while the app is
+// actually open, without a request on every single checkbox click. (Each
+// list's progress also says when it expires, so the Worker counts it as
+// nothing done after that list resets, even if the site isn't reopened.)
 function schedulePushProgressUpdate() {
     if (!loadPushCfg().subscribed) return;
     clearTimeout(pushUpdateTimer);
@@ -599,9 +707,9 @@ function editReminder(id, change) {
     const cfg = loadPushCfg();
     const idx = cfg.reminders.findIndex(r => r.id === id);
     if (idx === -1) return;
-    const next = { ...cfg.reminders[idx] };
+    const next = { ...cfg.reminders[idx], skipGames: [...(cfg.reminders[idx].skipGames || [])] };
     change(next);
-    const error = validateReminder(next);
+    const error = validateReminder(next, eligibleGames(next, cfg).map(g => g.id));
     if (error) {
         showSettingsNotice(error, "error");
         return;
@@ -616,8 +724,62 @@ function editReminder(id, change) {
 window.toggleReminder = (id) => editReminder(id, r => { r.enabled = !r.enabled; });
 
 window.setReminderField = (id, field, value) => editReminder(id, r => {
-    r[field] = field === "label" ? String(value).slice(0, 60) : value;
+    if (field === "label") r.label = String(value).slice(0, 60);
+    else if (field === "before" || field === "pct") r[field] = parseInt(value, 10);
+    else r[field] = value;
 });
+
+window.toggleReminderGame = (id, gid) => editReminder(id, r => {
+    r.skipGames = r.skipGames.includes(gid) ? r.skipGames.filter(g => g !== gid) : [...r.skipGames, gid];
+});
+
+// The per-game switches at the top of Settings > Notifications.
+window.toggleNotifyGame = (gid) => {
+    const cfg = loadPushCfg();
+    cfg.offGames = cfg.offGames.includes(gid) ? cfg.offGames.filter(g => g !== gid) : [...cfg.offGames, gid];
+    savePushCfg(cfg);
+    clearSettingsError();
+    pushSubscribeUpdate();
+    updateMenu();
+};
+
+const TEST_TITLE = "Test notification";
+const TEST_BODY = "Notifications from Gacha Checklist are working.";
+const NATIVE_TEST_ID = 2000000000;
+
+window.sendTestNotification = async () => {
+    if (IS_NATIVE_APP) {
+        try {
+            // No `schedule`: shown straight away.
+            await LocalNotifications.schedule({
+                notifications: [{ id: NATIVE_TEST_ID, title: TEST_TITLE, body: TEST_BODY, channelId: NATIVE_CHANNEL_ID }],
+            });
+            showSettingsNotice("Test notification sent.", "ok");
+        } catch (e) {
+            showSettingsNotice("Couldn't show a notification. Check that notifications are allowed for Gacha Checklist in Android Settings.", "error");
+        }
+        return;
+    }
+    const cfg = loadPushCfg();
+    if (!cfg.deviceId || !loadSyncCfg().workerUrl) {
+        showSettingsNotice("There's no Worker set up for this browser. Turn notifications off and on again to add one.", "error");
+        return;
+    }
+    try {
+        const res = await fetch(`${pushEndpoint(cfg.deviceId)}/test`, { method: "POST" });
+        if (res.ok) {
+            showSettingsNotice("Test notification sent. It should arrive in a few seconds.", "ok");
+        } else if (res.status === 404 && (await res.text()) === "Not found") {
+            showSettingsNotice("Your Worker needs updating to send test notifications: run wrangler deploy in sync-worker/.", "error");
+        } else if (res.status === 404) {
+            showSettingsNotice("Your Worker doesn't know this browser yet. Turn notifications off and on again.", "error");
+        } else {
+            showSettingsNotice("Your Worker couldn't send it. Turn notifications off and on again, then try once more.", "error");
+        }
+    } catch (e) {
+        showSettingsNotice("Couldn't reach your Worker.", "error");
+    }
+};
 
 // Reset reminders: "reset" (at the 4am reset) or a set "HH:MM".
 window.setResetReminderAt = (id, value) => editReminder(id, r => { r.at = value; });
@@ -668,11 +830,9 @@ function refreshPushSchedule() {
 // scheduled on the phone itself with Capacitor's LocalNotifications
 // plugin - same settings, no Worker involved.
 //
-// "Only if unfinished" reminders can't check progress at the moment they
-// fire, so buildOccurrences(evaluateCondition: true) keeps them for days
-// that haven't started yet (progress will be 0 after that day's reset), and
-// for today only while progress is still under the threshold - and the
-// whole schedule is rebuilt whenever progress changes or a sync pulls in
+// Notifications can't check progress at the moment they fire, so their text
+// (and whether they're sent at all) is decided when they're scheduled - and
+// the whole schedule is rebuilt whenever progress changes or a sync pulls in
 // newer data. Progress made on another device only counts once this app
 // has pulled it.
 //
@@ -682,6 +842,12 @@ const NATIVE_DAYS_AHEAD = 30;
 const NATIVE_CHANNEL_ID = "reminders";
 
 const LocalNotifications = IS_NATIVE_APP ? window.Capacitor.registerPlugin("LocalNotifications") : null;
+
+if (IS_NATIVE_APP) {
+    LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
+        openGameFromNotification(action && action.notification && action.notification.extra && action.notification.extra.game);
+    });
+}
 
 async function enableNativeNotifications() {
     const perm = await LocalNotifications.requestPermissions();
@@ -717,11 +883,19 @@ function scheduleNativeNotifications() {
         }
         const cfg = loadPushCfg();
         if (!cfg.subscribed) return;
+        // The text is worked out now, from current progress; for later days
+        // each list counts as nothing done once it has reset. The schedule is
+        // rebuilt whenever progress changes, so it stays right.
+        const now = new Date();
+        const ctx = { progress: progressSnapshot(now), names: gameNames() };
         const items = buildOccurrences(cfg, {
+            now,
             days: NATIVE_DAYS_AHEAD,
-            progressPct: dailyProgressPct(),
-            evaluateCondition: true,
-        });
+            games: reminderGames(),
+            challenges: challengeSeasons(now.getTime()),
+        })
+            .map(o => ({ at: o.at, n: resolveCheck(o.check, ctx, o.at) }))
+            .filter(o => o.n);
         if (!items.length) return;
         // Android 14+ denies exact alarms by default, and asking for one makes
         // the plugin open the "Alarms & reminders" settings screen - on every
@@ -732,8 +906,9 @@ function scheduleNativeNotifications() {
         await LocalNotifications.schedule({
             notifications: items.map((item, i) => ({
                 id: i + 1,
-                title: item.title,
-                body: item.body,
+                title: item.n.title,
+                body: item.n.body,
+                extra: { game: item.n.game || null },
                 channelId: NATIVE_CHANNEL_ID,
                 isExactNotification: exact,
                 schedule: { at: new Date(item.at), allowWhileIdle: true },
@@ -1642,7 +1817,12 @@ function buildDashboard() {
             // if the globally-shared activeType doesn't apply to whichever
             // game is rendering (e.g. it was left on "Challenge" and the
             // user switched to HI3, which has no such tab).
-            const types = ["d", "w", ...(state.hideMonthly ? [] : ["m"]), ...(gameHasChallengeTab(g) && state.challengeEnabled ? ["a"] : [])];
+            // A game without a Weekly or Monthly list (Petit Planet) gets no
+            // tab for it, rather than an "all hidden" message.
+            const types = [
+                ...["d", "w", ...(state.hideMonthly ? [] : ["m"])].filter(type => (g[TYPE_KEYS[type]] || []).length),
+                ...(gameHasChallengeTab(g) && state.challengeEnabled ? ["a"] : []),
+            ];
             const activeType = types.includes(state.activeType) ? state.activeType : "d";
             const isActiveGame = g.id === state.activeGame;
             return `
@@ -1659,9 +1839,8 @@ function buildDashboard() {
                     ${types.map(type => `<button type="button" class="type-tab ${activeType === type ? "active" : ""}" onclick="setActiveType('${type}')">${TYPE_LABELS[type]}</button>`).join("")}
                 </div>
                 <div class="task-grid">
-                    <div class="task-column ${activeType === "d" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Daily</div>${drawList(g, "d")}</div>
-                    <div class="task-column ${activeType === "w" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Weekly</div>${drawList(g, "w")}</div>
-                    ${!state.hideMonthly ? `<div class="task-column ${activeType === "m" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Monthly</div>${drawList(g, "m")}</div>` : ""}
+                    ${["d", "w", "m"].filter(type => types.includes(type)).map(type =>
+                        `<div class="task-column ${activeType === type ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>${TYPE_LABELS[type]}</div>${drawList(g, type)}</div>`).join("")}
                     ${gameHasChallengeTab(g) && state.challengeEnabled ? `<div class="task-column ${activeType === "a" ? "type-active" : ""}"><div class="column-title"><span class="column-dot"></span>Challenge</div>${renderChallengeColumn(g) || hiddenListMessage(g, "a")}</div>` : ""}
                 </div>
                 ${g.id === "gi" ? renderWeeklyStreak() : ""}
@@ -1782,12 +1961,15 @@ window.buildDashboard = buildDashboard;
 function updateLiveText() {
     const now = Date.now();
     const pad = (n) => n.toString().padStart(2, "0");
-    const d = getReset("d") - now;
+    // The countdowns follow the game on screen: Petit Planet resets at 6am,
+    // the others at 4am.
+    const hour = resetHourOf(games.find(g => g.id === state.activeGame));
+    const d = getReset("d", new Date(now), hour) - now;
     const daily = `${pad(Math.floor(d / 3600000))}:${pad(Math.floor((d % 3600000) / 60000))}:${pad(Math.floor((d % 60000) / 1000))}`;
     // Compact ("5d") for the phone strip; "5d 3h" where there's room
     // (data-format="long", the desktop sidebar).
     const span = (type, long) => {
-        const ms = Math.max(0, getReset(type) - now);
+        const ms = Math.max(0, getReset(type, new Date(now), hour) - now);
         if (!long) return Math.ceil(ms / 86400000) + "d";
         const days = Math.floor(ms / 86400000);
         const hours = Math.floor((ms % 86400000) / 3600000);
@@ -2048,45 +2230,107 @@ function renderSettingsItems() {
 const TIME_INPUT = (value, onchange, label) =>
     `<input type="time" class="s-input s-input-time" value="${value}" onchange="${onchange}" aria-label="${label}" required>`;
 
-function renderResetEditor(r) {
-    const mode = r.at === "reset" ? "reset" : "time";
-    return field("When", segmented("When", [
-        { value: "reset", label: "At reset (04:00)" },
-        { value: "time", label: "At a set time" },
-    ], mode, v => v === "reset" ? `setResetReminderAt('${r.id}', 'reset')` : `setResetReminderAt('${r.id}', '${r.at === "reset" ? "09:00" : r.at}')`))
-        + (mode === "time" ? field("Time", TIME_INPUT(r.at, `setResetReminderAt('${r.id}', this.value)`, "Reminder time"), "On the reset day. Times before 04:00 mean the night after.") : "");
+// The game buttons on a reminder: which of the games it could cover it does.
+function gameChips(r, cfg) {
+    const eligible = eligibleGames(r, cfg);
+    if (!eligible.length) {
+        return field("Games", `<p class="s-field-hint">None of the games you have on cover this.</p>`);
+    }
+    const chips = eligible.map(g => {
+        const on = !r.skipGames.includes(g.id);
+        return `<button type="button" class="day-chip game-chip ${g.style} ${on ? "on" : ""}" aria-pressed="${on}" title="${escapeHtml(g.name)}" onclick="toggleReminderGame('${r.id}', '${g.id}')">
+            <img src="images/${g.icon}" alt="">${g.badge}
+        </button>`;
+    }).join("");
+    return field("Games", `<div class="game-chips" role="group" aria-label="Games">${chips}</div>`);
 }
 
-function renderCustomEditor(r) {
+function renderResetEditor(r, cfg) {
+    const mode = r.at === "reset" ? "reset" : "time";
+    return field("When", segmented("When", [
+        { value: "reset", label: "At each game's reset" },
+        { value: "time", label: "At a set time" },
+    ], mode, v => v === "reset" ? `setResetReminderAt('${r.id}', 'reset')` : `setResetReminderAt('${r.id}', '${r.at === "reset" ? "09:00" : r.at}')`),
+        mode === "reset" ? "Most games reset at 04:00, Petit Planet at 06:00. Games that reset together share one notification." : "")
+        + (mode === "time" ? field("Time", TIME_INPUT(r.at, `setResetReminderAt('${r.id}', this.value)`, "Reminder time"), "On the reset day. A time before a game's reset means the night after.") : "")
+        + gameChips(r, cfg);
+}
+
+const DEADLINE_HINTS = {
+    w: "The day before the weekly reset (Sunday), if any weeklies are left.",
+    m: "The last day of the month, if any monthlies are left.",
+    a: "The day before a Challenge season ends, if you haven't checked it off. Dates come from the live calendar.",
+};
+
+function renderDeadlineEditor(r, cfg) {
+    const off = r.cadence === "a" && !state.challengeEnabled
+        ? `<div class="settings-callout">The Challenge tab is turned off in General, so this has nothing to remind you about.</div>`
+        : "";
+    return off
+        + field("Time", TIME_INPUT(r.time, `setReminderField('${r.id}', 'time', this.value)`, "Reminder time"), DEADLINE_HINTS[r.cadence])
+        + gameChips(r, cfg);
+}
+
+const PCT_CHOICES = [10, 20, 30, 40, 50, 60, 70, 80, 90];
+
+function renderCustomEditor(r, cfg) {
+    const w = listWords(r.list);
     const days = `<div class="day-chips" role="group" aria-label="Days">
         ${DAY_NAMES.map((d, i) => `<button type="button" class="day-chip ${r.days.includes(i) ? "on" : ""}" aria-pressed="${r.days.includes(i)}" onclick="toggleReminderDay('${r.id}', ${i})">${d}</button>`).join("")}
     </div>`;
 
-    const time = segmented("Time", [
-        { value: "fixed", label: "Set time" },
-        { value: "random", label: "Random" },
-    ], r.mode, v => `setReminderField('${r.id}', 'mode', '${v}')`)
-        + (r.mode === "random"
-            ? `<div class="time-window">
-                ${TIME_INPUT(r.from, `setReminderField('${r.id}', 'from', this.value)`, "Earliest time")}
-                <span aria-hidden="true">to</span>
-                ${TIME_INPUT(r.to, `setReminderField('${r.id}', 'to', this.value)`, "Latest time")}
-            </div>`
-            : TIME_INPUT(r.time, `setReminderField('${r.id}', 'time', this.value)`, "Reminder time"));
+    let timeInputs;
+    if (r.mode === "random") {
+        timeInputs = `<div class="time-window">
+            ${TIME_INPUT(r.from, `setReminderField('${r.id}', 'from', this.value)`, "Earliest time")}
+            <span aria-hidden="true">to</span>
+            ${TIME_INPUT(r.to, `setReminderField('${r.id}', 'to', this.value)`, "Latest time")}
+        </div>`;
+    } else if (r.mode === "before") {
+        const hours = Array.from({ length: MAX_HOURS_BEFORE }, (_, i) => i + 1);
+        timeInputs = `<select class="s-input s-select" aria-label="Hours before reset" onchange="setReminderField('${r.id}', 'before', this.value)">
+            ${hours.map(n => `<option value="${n}" ${n === r.before ? "selected" : ""}>${n} hour${n === 1 ? "" : "s"} before reset</option>`).join("")}
+        </select>`;
+    } else {
+        timeInputs = TIME_INPUT(r.time, `setReminderField('${r.id}', 'time', this.value)`, "Reminder time");
+    }
+    const timeHint = r.mode === "random" ? "A new random time in this window each day."
+        : r.mode === "before" ? "Counted from each game's own reset time."
+        : "";
 
-    return field("Name", `<input type="text" class="s-input" maxlength="60" value="${escapeHtml(r.label)}" placeholder="Optional - also the notification text" onchange="setReminderField('${r.id}', 'label', this.value)">`)
-        + field("Days", days)
-        + field("Time", time, r.mode === "random" ? "A new random time in this window each day." : "")
+    const pcts = PCT_CHOICES.includes(r.pct) ? PCT_CHOICES : [...PCT_CHOICES, r.pct].sort((a, b) => a - b);
+    const pct = `<select class="s-input s-select" aria-label="Share done" onchange="setReminderField('${r.id}', 'pct', this.value)">
+        ${pcts.map(n => `<option value="${n}" ${n === r.pct ? "selected" : ""}>Under ${n}% done</option>`).join("")}
+    </select>`;
+    const sendHint = r.condition === "any" ? `Skipped once every chosen game's ${w.lower} are done. The notification lists what's left.`
+        : r.condition === "under" ? `Skipped once ${r.pct}% of the chosen games' ${w.lower} are done.`
+        : "";
+
+    return field("Name", `<input type="text" class="s-input" maxlength="60" value="${escapeHtml(r.label)}" placeholder="Optional - also the notification title" onchange="setReminderField('${r.id}', 'label', this.value)">`)
+        + field("Checks", segmented("Checks", [
+            { value: "d", label: "Dailies" },
+            { value: "w", label: "Weeklies" },
+            { value: "m", label: "Monthlies" },
+        ], r.list, v => `setReminderField('${r.id}', 'list', '${v}')`))
+        + (usesDays(r) ? field("Days", days, r.mode === "before" ? "The game day that's ending." : "") : "")
+        + field("Time", segmented("Time", [
+            { value: "fixed", label: "Set time" },
+            { value: "random", label: "Random" },
+            { value: "before", label: "Before reset" },
+        ], r.mode, v => `setReminderField('${r.id}', 'mode', '${v}')`) + timeInputs, timeHint)
         + field("Send", segmented("Send", [
             { value: "always", label: "Always" },
-            { value: "behind", label: "Only if dailies unfinished" },
-        ], r.condition, v => `setReminderField('${r.id}', 'condition', '${v}')`),
-            r.condition === "behind" ? `Skipped once ${NUDGE_THRESHOLD_PCT}% of today's dailies are done.` : "")
+            { value: "any", label: "If unfinished" },
+            { value: "under", label: "If under %" },
+        ], r.condition, v => `setReminderField('${r.id}', 'condition', '${v}')`) + (r.condition === "under" ? pct : ""), sendHint)
+        + gameChips(r, cfg)
         + `<button type="button" class="s-btn s-btn-danger-ghost" onclick="deleteReminder('${r.id}')">Delete reminder</button>`;
 }
 
-function renderReminder(r) {
-    const { title, subtitle } = describeReminder(r);
+const EDITORS = { reset: renderResetEditor, deadline: renderDeadlineEditor, custom: renderCustomEditor };
+
+function renderReminder(r, cfg) {
+    const { title, subtitle } = describeReminder(r, eligibleGames(r, cfg));
     const open = expandedReminder === r.id;
     return `<div class="reminder ${open ? "open" : ""} ${r.enabled ? "" : "off"}">
         <div class="reminder-head">
@@ -2096,7 +2340,7 @@ function renderReminder(r) {
             </button>
             <button type="button" class="reminder-switch" role="switch" aria-checked="${r.enabled}" aria-label="${escapeHtml(title)}" onclick="toggleReminder('${r.id}')">${toggleVisual(r.enabled)}</button>
         </div>
-        ${open ? `<div class="reminder-editor">${r.kind === "reset" ? renderResetEditor(r) : renderCustomEditor(r)}</div>` : ""}
+        ${open ? `<div class="reminder-editor">${EDITORS[r.kind](r, cfg)}</div>` : ""}
     </div>`;
 }
 
@@ -2105,7 +2349,7 @@ function renderSettingsNotifications() {
 
     if (!cfg.subscribed) {
         const blocked = !IS_NATIVE_APP && typeof Notification !== "undefined" && Notification.permission === "denied";
-        let body = `<p class="settings-lead">Get a heads-up when dailies, weeklies and monthlies reset, plus reminders at times you choose &mdash; a set time, or a random time in a window.</p>`;
+        let body = `<p class="settings-lead">Get a heads-up when each game resets, a last call before the week, month or a challenge ends, and reminders at times you choose &mdash; each one naming the games that still have tasks left.</p>`;
         if (blocked) {
             body += `<div class="settings-callout">Notifications are blocked for this site. Allow them in your browser's site settings, then come back here.</div>`;
         }
@@ -2119,21 +2363,34 @@ function renderSettingsNotifications() {
     }
 
     const resets = cfg.reminders.filter(r => r.kind === "reset");
+    const deadlines = cfg.reminders.filter(r => r.kind === "deadline");
     const custom = cfg.reminders.filter(r => r.kind === "custom");
     const full = custom.length >= MAX_CUSTOM_REMINDERS;
+    const shown = reminderGames();
 
-    let html = settingsGroup("Reset reminders", resets.map(renderReminder).join(""),
-        { desc: "When each reset happens, or at a set time that day if 04:00 is too early." });
+    let html = settingsGroup("Games",
+        shown.map(g => settingsSwitch(!cfg.offGames.includes(g.id), `toggleNotifyGame('${g.id}')`, g.name, { icon: g.icon })).join("")
+        || `<p class="settings-note">Every game is turned off in General.</p>`,
+        { desc: "Reminders only cover the games turned on here. Games turned off in General are left out too." });
+
+    html += settingsGroup("Reset reminders", resets.map(r => renderReminder(r, cfg)).join(""),
+        { desc: "When each game's lists reset, or at a set time that day." });
+
+    html += settingsGroup("Last calls", deadlines.map(r => renderReminder(r, cfg)).join(""),
+        { desc: "Before the week, the month or a challenge ends, only if you still have something left." });
 
     html += settingsGroup("Your reminders",
-        (custom.length ? custom.map(renderReminder).join("") : `<p class="settings-note">No reminders yet.</p>`)
+        (custom.length ? custom.map(r => renderReminder(r, cfg)).join("") : `<p class="settings-note">No reminders yet.</p>`)
         + `<div class="settings-pad"><button type="button" class="s-btn s-btn-secondary s-btn-block" onclick="addReminder()" ${full ? "disabled" : ""}>${full ? `Up to ${MAX_CUSTOM_REMINDERS} reminders` : `${svgIcon("plus")}Add reminder`}</button></div>`,
-        { desc: "On the days you pick, at a set time or a random time in a window. Tap one to edit it." });
+        { desc: "On the days you pick: at a set time, a random time in a window, or some hours before reset. Tap one to edit it." });
 
     html += `<p class="settings-note">${IS_NATIVE_APP
         ? "Reminders are scheduled on this phone for the next 30 days and top up whenever you open the app. They may arrive a few minutes late unless Gacha Checklist is allowed to set exact alarms."
         : "Your Worker has the next 2 weeks of reminders, topped up whenever you open the site."}</p>`;
-    html += `<div class="settings-pad"><button type="button" class="s-btn s-btn-danger-ghost s-btn-block" onclick="disablePushNotifications()">Turn off notifications</button></div>`;
+    html += `<div class="settings-pad s-btn-stack">
+        <button type="button" class="s-btn s-btn-secondary s-btn-block" onclick="sendTestNotification()">Send a test notification</button>
+        <button type="button" class="s-btn s-btn-danger-ghost s-btn-block" onclick="disablePushNotifications()">Turn off notifications</button>
+    </div>`;
     return html;
 }
 
@@ -2261,6 +2518,75 @@ function hydrateIcons() {
 }
 hydrateIcons();
 
+// Clears whatever lists have reset since they were last cleared: each game's
+// Daily/Weekly/Monthly at its own reset hour (lib/resets.js), then Genshin's
+// Spiral Abyss and Imaginarium Theater seasons. Runs at startup and every
+// minute after, so a reset that happens while the app is open (Petit
+// Planet's 6am) still clears it. Returns true if anything changed.
+function clearList(g, type) {
+    (g[TYPE_KEYS[type]] || []).forEach((t, i) => {
+        const id = `${g.id}-${type}-${i}`;
+        delete state.checked[id];
+        if (typeof t === "object" && t.sub) {
+            t.sub.forEach((_, si) => delete state.checked[`${id}-s-${si}`]);
+        }
+    });
+}
+
+function runResetChecks() {
+    const now = new Date();
+    let changed = false;
+
+    for (const { gid, type } of dueResets(games, state, now)) {
+        const g = games.find(x => x.id === gid);
+        if (gid === "gi" && type === "d" && state.gwEnabled) {
+            // The day that just ended is "yesterday" relative to the current
+            // game day - NOT the next reset minus one day, which has already
+            // rolled forward to tomorrow by the time this runs (e.g. opening
+            // the app mid-afternoon), landing one weekday too far.
+            const endedDay = gameDay(now);
+            endedDay.setDate(endedDay.getDate() - 1);
+            const endedDayIdx = mondayIndex(endedDay);
+            // Don't clobber a day already explicitly resolved (e.g. via manual edit).
+            if (state.gwDays[endedDayIdx] == null) {
+                const done = state.checked[`gi-d-${GI_COMMISSIONS_IDX}`] && state.checked[`gi-d-${GI_RESIN_IDX}`];
+                state.gwDays[endedDayIdx] = done ? "done" : "missed";
+            }
+        }
+        if (gid === "gi" && type === "w") {
+            if (state.gwEnabled && state.gwDays.filter(v => v === "done").length >= 5) {
+                state.gwPoints = Math.min(GW_MAX_POINTS, state.gwPoints + 1);
+            }
+            state.gwDays = emptyWeek();
+        }
+        clearList(g, type);
+        state.lastResets = { ...state.lastResets, [resetKey(gid, type)]: now.getTime() };
+        if (resetHourOf(g) === RESET_HOUR) state[legacyResetField(type)] = now.getTime();
+        changed = true;
+    }
+
+    // Spiral Abyss: a new season on the 16th, 4am (see abyssSeasonStart).
+    const abyssStart = abyssSeasonStart(now);
+    if (state.lastAbyss < abyssStart) {
+        delete state.checked[`gi-a-${GI_ABYSS_IDX}`];
+        state.lastAbyss = abyssStart;
+        changed = true;
+    }
+
+    // Imaginarium Theater: a new season on the 1st, 4am - the same boundary
+    // as the 4am games' Monthly reset. It runs alongside Spiral Abyss.
+    const monthStart = currentReset("m", now);
+    if (state.lastTheater < monthStart) {
+        delete state.checked[`gi-a-${GI_THEATER_IDX}`];
+        state.lastTheater = monthStart;
+        changed = true;
+    }
+
+    if (changed) window.save(true);
+    runWeeklyStreakCycleCheck();
+    return changed;
+}
+
 async function initApp() {
     // Adopt any synced state before running the local reset checks below -
     // otherwise a freshly-installed (or just-cleared) device's "just booted"
@@ -2271,112 +2597,43 @@ async function initApp() {
         await syncPull();
     }
 
-    // 1. Daily Reset Check
-    if (state.lastD < getReset("d") - 86400000) {
-    if (state.gwEnabled) {
-        // The day that just ended is "yesterday" relative to the current
-        // game day - NOT getReset("d") - 1 day. getReset("d") is
-        // recomputed fresh right here, so by the time this runs (e.g.
-        // reopening the app at any normal daytime hour, well after the
-        // 4am reset already passed), it's already rolled forward to
-        // tomorrow's boundary - making that formula land on today's
-        // weekday instead of yesterday's, i.e. off by one day forward.
-        const endedDay = gameDay();
-        endedDay.setDate(endedDay.getDate() - 1);
-        const endedDayIdx = mondayIndex(endedDay);
-        // Don't clobber a day already explicitly resolved (e.g. via manual edit).
-        if (state.gwDays[endedDayIdx] == null) {
-            const done = state.checked[`gi-d-${GI_COMMISSIONS_IDX}`] && state.checked[`gi-d-${GI_RESIN_IDX}`];
-            state.gwDays[endedDayIdx] = done ? "done" : "missed";
+    runResetChecks();
+    // Started only now, after the sync pull above, for the same reason.
+    setInterval(() => {
+        if (runResetChecks()) buildDashboard();
+    }, 60000);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && runResetChecks()) buildDashboard();
+    });
+
+    // A tapped notification on the website opens "./?game=<id>".
+    const fromNotification = new URLSearchParams(location.search).get("game");
+    if (fromNotification) {
+        history.replaceState(null, "", location.pathname);
+        if (games.some(g => g.id === fromNotification) && !state.hidden.includes(fromNotification)) {
+            state.activeGame = fromNotification;
+            state.appTab = "checklist";
         }
     }
-    games.forEach((g) => {
-        g.daily.forEach((t, i) => {
-            delete state.checked[`${g.id}-d-${i}`];
-            if (typeof t === "object" && t.sub) {
-                t.sub.forEach((_, si) => delete state.checked[`${g.id}-d-${i}-s-${si}`]);
-            }
-        });
-    });
-    state.lastD = Date.now();
-    window.save(true);
-}
 
-// 2. Weekly Reset Check
-if (state.lastW < getReset("w") - 604800000) {
-    if (state.gwEnabled && state.gwDays.filter(v => v === "done").length >= 5) {
-        state.gwPoints = Math.min(GW_MAX_POINTS, state.gwPoints + 1);
-    }
-    state.gwDays = emptyWeek();
-    games.forEach((g) => {
-        g.weekly.forEach((t, i) => {
-            delete state.checked[`${g.id}-w-${i}`];
-            if (typeof t === "object" && t.sub) {
-                t.sub.forEach((_, si) => delete state.checked[`${g.id}-w-${i}-s-${si}`]);
-            }
-        });
-    });
-    state.lastW = Date.now();
-    window.save(true);
-}
-
-// 3. Monthly Reset Check
-const nextMonthlyReset = new Date(getReset("m"));
-const currentMonthlyReset = new Date(nextMonthlyReset);
-currentMonthlyReset.setMonth(currentMonthlyReset.getMonth() - 1);
-
-if (state.lastM < currentMonthlyReset.getTime()) {
-    games.forEach((g) => {
-        if (g.monthly) {
-            g.monthly.forEach((t, i) => {
-                delete state.checked[`${g.id}-m-${i}`];
-                if (typeof t === "object" && t.sub) {
-                    t.sub.forEach((_, si) => delete state.checked[`${g.id}-m-${i}-s-${si}`]);
-                }
-            });
+    buildDashboard();
+    if (state.appTab === "banners") renderBannersView();
+    // Prime every Challenge-tab game's live calendar data (banners + challenge
+    // dates) in the background, so the tab's status line/rows are accurate as
+    // soon as they're looked at instead of waiting on a fetch mid-render.
+    // Sequential, not Promise.all - fetchBanners() does a read-modify-write on
+    // the same shared localStorage cache, and running them concurrently would
+    // race (each reads the cache before the others have written back, so all
+    // but the last write silently get lost).
+    (async () => {
+        for (const gid of CHALLENGE_GAMES) {
+            await fetchBanners(gid);
+            if (state.activeGame === gid) buildDashboard();
         }
-    });
-    state.lastM = Date.now();
-    window.save(true);
-}
-
-// 4. Spiral Abyss Reset Check (the 16th, 4am - see abyssSeasonStart)
-const abyssStart = abyssSeasonStart();
-if (state.lastAbyss < abyssStart) {
-    delete state.checked[`gi-a-${GI_ABYSS_IDX}`];
-    state.lastAbyss = abyssStart;
-    window.save(true);
-}
-
-// 5. Imaginarium Theater Reset Check - a new season on the 1st, 4am, the
-// same boundary as the Monthly check above. It runs alongside Spiral Abyss,
-// which has its own season on the 16th.
-if (state.lastTheater < currentMonthlyReset.getTime()) {
-    delete state.checked[`gi-a-${GI_THEATER_IDX}`];
-    state.lastTheater = currentMonthlyReset.getTime();
-    window.save(true);
-}
-
-runWeeklyStreakCycleCheck();
-
-buildDashboard();
-if (state.appTab === "banners") renderBannersView();
-// Prime every Challenge-tab game's live calendar data (banners + challenge
-// dates) in the background, so the tab's status line/rows are accurate as
-// soon as they're looked at instead of waiting on a fetch mid-render.
-// Sequential, not Promise.all - fetchBanners() does a read-modify-write on
-// the same shared localStorage cache, and running them concurrently would
-// race (each reads the cache before the others have written back, so all
-// but the last write silently get lost).
-(async () => {
-    for (const gid of CHALLENGE_GAMES) {
-        await fetchBanners(gid);
-        if (state.activeGame === gid) buildDashboard();
-    }
-})();
-setInterval(updateLiveText, 1000);
-startSyncLoop();
-refreshPushSchedule();
+    })();
+    setInterval(updateLiveText, 1000);
+    startSyncLoop();
+    refreshPushSchedule();
 }
 
 initApp();

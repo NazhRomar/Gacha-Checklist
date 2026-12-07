@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { games } from "../data.js";
 import {
     defaultHiddenIds, taskCounts, dailyProgressPct, toggleHidden, setListVisible,
-    resetGameItems, listIds,
+    resetGameItems, listIds, progressByGame,
 } from "../lib/items.js";
 
 const GI = games.find(g => g.id === "gi");
@@ -58,7 +58,7 @@ test("taskCounts ignores hidden tasks and honours hideMonthly", () => {
 
 test("dailyProgressPct counts visible dailies of shown games only", () => {
     const state = freshState();
-    state.hidden.push("gi", "hi3", "zzz"); // only HSR shown: 2 dailies
+    state.hidden.push("gi", "hi3", "zzz", "pp"); // only HSR shown: 2 dailies
     assert.equal(dailyProgressPct(games, state), 0);
     state.checked["hsr-d-0"] = true;
     assert.equal(dailyProgressPct(games, state), 50);
@@ -66,4 +66,20 @@ test("dailyProgressPct counts visible dailies of shown games only", () => {
     assert.equal(dailyProgressPct(games, state), 100);
     state.hidden.push("hsr-d-0");
     assert.equal(dailyProgressPct(games, state), 100, "nothing to do counts as done");
+});
+
+test("progressByGame: per game and list, with when each list resets", () => {
+    const state = freshState();
+    state.hidden.push("hi3");
+    state.checked["hsr-d-0"] = true;
+    state.checked["pp-d-0"] = true;
+    const now = new Date(2026, 11, 2, 5); // 5am: past the 4am reset, before Petit Planet's 6am
+    const p = progressByGame(games, state, now);
+    assert.equal(p.hi3, undefined, "hidden games are left out");
+    assert.deepEqual(p.hsr.d, { done: 1, total: 2, until: new Date(2026, 11, 3, 4).getTime() });
+    assert.equal(p.pp.d.until, new Date(2026, 11, 2, 6).getTime());
+    assert.equal(p.pp.d.done, 1);
+    assert.equal(p.pp.w, undefined, "no weekly list, no weekly entry");
+    const ppVisible = games.find(g => g.id === "pp").daily.filter(t => typeof t === "string").length;
+    assert.equal(p.pp.d.total, ppVisible, "optional tasks are hidden by default");
 });

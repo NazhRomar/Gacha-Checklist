@@ -13,7 +13,7 @@ test("merge: needs a subscription from the body or the stored record", () => {
     assert.equal(mergePushRecord(null, { occurrences: [] }, NOW), null);
     const rec = mergePushRecord({ subscription: sub }, { occurrences: [] }, NOW);
     assert.equal(rec.subscription, sub);
-    assert.equal(rec.version, 2);
+    assert.equal(rec.version, 3);
 });
 
 test("merge: keeps the sent map, drops malformed occurrences", () => {
@@ -70,5 +70,57 @@ test("legacy records still work", () => {
     const due = computeDue(rec, NOW);
     assert.deepEqual(due.map(d => d.kind), ["reset", "checkpoint"]);
     due.forEach(d => markResolved(rec, d));
+    assert.equal(computeDue(rec, NOW).length, 0);
+});
+
+const names = { gi: { name: "Genshin Impact", badge: "GI" }, pp: { name: "Petit Planet", badge: "PP" } };
+const checkOcc = (key, at, check) => ({ ...occ(key, at), body: "fallback", onlyIfBehind: true, check });
+
+test("merge: keeps checks (only the known fields), progress and names", () => {
+    const progress = { games: { gi: { d: { done: 1, total: 4, until: NOW + 3600000 } } }, challenges: {} };
+    const rec = mergePushRecord({ subscription: sub }, {
+        occurrences: [checkOcc("r1@1", NOW + MIN, { kind: "check", list: "d", games: ["gi"], cond: "any", junk: "x".repeat(5000) })],
+        progress, names,
+    }, NOW);
+    assert.deepEqual(rec.occurrences[0].check, { kind: "check", list: "d", games: ["gi"], cond: "any" });
+    assert.deepEqual(rec.progress, progress);
+    assert.deepEqual(rec.names, names);
+    const refreshed = mergePushRecord(rec, { occurrences: [] }, NOW);
+    assert.deepEqual(refreshed.progress, progress, "kept when a body doesn't send it");
+});
+
+test("due: a check names the games that are behind, and links to one", () => {
+    const rec = {
+        occurrences: [checkOcc("r1@1", NOW - MIN, { kind: "check", list: "d", games: ["gi", "pp"], cond: "any" })],
+        sent: {},
+        progress: { games: { gi: { d: { done: 1, total: 4, until: NOW + 3600000 } }, pp: { d: { done: 3, total: 3, until: NOW + 3600000 } } } },
+        names,
+    };
+    const [item] = computeDue(rec, NOW);
+    assert.deepEqual(item.notification, { title: "Dailies unfinished", body: "Genshin Impact: 3 left", tag: "r1", game: "gi" });
+});
+
+test("due: progress the site sent before a reset doesn't count after it", () => {
+    // Everything was done yesterday and the site hasn't been opened since.
+    const rec = {
+        occurrences: [checkOcc("r1@1", NOW - MIN, { kind: "check", list: "d", games: ["pp"], cond: "any" })],
+        sent: {},
+        progress: { games: { pp: { d: { done: 3, total: 3, until: NOW - 2 * 3600000 } } } },
+        names,
+        dailyProgressPct: 100,
+    };
+    assert.equal(computeDue(rec, NOW)[0].notification.body, "Petit Planet: 3 left");
+});
+
+test("due: a check with nothing left is resolved without sending", () => {
+    const rec = {
+        occurrences: [checkOcc("r1@1", NOW - MIN, { kind: "deadline", list: "w", games: ["gi"] })],
+        sent: {},
+        progress: { games: { gi: { w: { done: 7, total: 7, until: NOW + 86400000 } } } },
+        names,
+    };
+    const [item] = computeDue(rec, NOW);
+    assert.equal(item.notification, null);
+    markResolved(rec, item);
     assert.equal(computeDue(rec, NOW).length, 0);
 });

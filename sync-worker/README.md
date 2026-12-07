@@ -2,7 +2,9 @@
 
 A tiny Cloudflare Worker that stores one JSON blob per PIN, so the app can push
 your progress up from one device and pull it down on another. Also sends Web
-Push notifications (reset reminders, low-progress nudges) on a cron schedule.
+Push notifications (reset reminders, last calls, your own reminders) on a cron
+schedule, writing each one's text when it's sent from the progress the site
+last reported.
 Free tier is plenty for personal use (100k reads/day, 1k writes/day).
 
 ## Deploy (one-time)
@@ -55,4 +57,7 @@ secret and must never be committed.
 
 ## Updating later
 
-If you ever change `worker.js`, redeploy with `wrangler deploy` from this folder.
+If you ever change `worker.js` (or `../lib/notify-text.js`, which it bundles
+for the notification text), redeploy with `wrangler deploy` from this folder.
+Deploy the Worker **before** pushing a site that needs it: a new Worker still
+handles what older sites send.

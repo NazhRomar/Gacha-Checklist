@@ -2,24 +2,42 @@
 
 **Live app:** https://nazhromar.github.io/Gacha-Checklist/
 
-A daily/weekly/monthly task checklist for Genshin Impact, Honkai Impact 3rd, Honkai: Star Rail, and Zenless Zone Zero. Installable as a PWA (works offline, add to home screen on mobile).
+A daily/weekly/monthly task checklist for Genshin Impact, Honkai Impact 3rd, Honkai: Star Rail, Zenless Zone Zero and Petit Planet. Installable as a PWA (works offline, add to home screen on mobile).
 
 Any task can be shown or hidden per game in **Settings › Items**.
 
+Each game resets at its own hour: 04:00 local time, except Petit Planet at
+06:00 (`resetHour` in `data.js`). Weekly resets are on Mondays and monthly
+ones on the 1st, at that same hour. A game with no weekly or monthly tasks
+simply has no tab for them.
+
 ## Reminders
 
-Turn them on in **Settings › Notifications**. Each reminder has its own switch:
+Turn them on in **Settings › Notifications**. Notifications name the games
+they're about ("Genshin Impact: 2 left · Zenless Zone Zero: 4 left"), and
+tapping one opens that game. A switch per game at the top leaves a game out
+of every reminder; each reminder also has its own game buttons.
 
 - **Reset reminders**: Daily, Weekly (Mondays) and Monthly (the 1st). Each
-  fires at the 04:00 reset, or at a set time that day if 04:00 is too early.
-- **Your reminders** (up to 10): pick the days, then either a set time or
-  **a random time in a window** (e.g. 12:00–22:00). The random time changes
-  each day but stays put once picked. Each one can fire always, or only if
-  less than 20% of your dailies are done.
+  fires at each game's reset (games that reset together share one), or at a
+  set time that day.
+- **Last calls** (off by default): **Week ending** (the day before the weekly
+  reset), **Month ending** (the last day of the month) and **Challenge
+  ending** (the day before a Challenge tab season ends), each only if
+  something's still left.
+- **Your reminders** (up to 10): dailies, weeklies or monthlies, on the days
+  you pick, at a set time, **a random time in a window** (e.g. 12:00–22:00;
+  changes each day but stays put once picked) or **some hours before each
+  game's reset**. Each one fires always, only if any game has some left, or
+  only while you're under a chosen share done.
+- **Send a test notification** checks the whole path.
 
 On the website, reminders are sent by your own Sync Worker via Web Push (see
 [sync-worker/README.md](sync-worker/README.md)). It holds the next 2 weeks of
-reminders, topped up whenever you open the site. In the Android app they're
+reminders, topped up whenever you open the site, and writes each one's text
+when it sends it, from the progress the site last reported. That progress
+counts as nothing done once its list resets, so a day you haven't opened
+the site still gets its "unfinished" reminders. In the Android app they're
 scheduled on the phone (below).
 
 ## Android app
@@ -35,9 +53,10 @@ and open it on your phone (Android will ask you to allow installing apps from
 your browser or file manager the first time).
 
 In the app, reminders are scheduled **on the phone** (no Worker or Web Push
-needed), 30 days ahead. An "only if dailies unfinished" reminder for today is
-skipped once the progress this app knows about passes 20%. That includes
-progress pulled in from other devices by Sync. Opening the app refreshes the
+needed), 30 days ahead. Their text, and whether an "only if unfinished" one
+fires at all, is worked out from the progress this app knows about (including
+progress pulled in from other devices by Sync), and rescheduled whenever it
+changes. Opening the app refreshes the
 schedule. Unless Android's "Alarms & reminders" permission is allowed for the
 app, a reminder may arrive a minute or so late.
 
@@ -67,8 +86,8 @@ Push the change to `main` and phones pick it up on their next open. Two rules:
   saved by position, so inserting one in the middle shifts them. Renaming a
   task in place is fine.
 - A list the app can't use (a game added or removed, a task the code looks
-  up by name gone, or a higher `DATA_FORMAT`) is ignored, and the app keeps
-  the list it has. Bump `DATA_FORMAT` in `data.js` and `lib/game-data.js`
+  up by name gone, a bad `resetHour`, or a higher `DATA_FORMAT`) is ignored,
+  and the app keeps the list it has. Bump `DATA_FORMAT` in `data.js` and `lib/game-data.js`
   together only when older apps couldn't handle the change; that one does
   need a new APK.
 

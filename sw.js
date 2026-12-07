@@ -1,4 +1,4 @@
-const CACHE = "gacha-checklist-v58";
+const CACHE = "gacha-checklist-v60";
 
 const PRECACHE_URLS = [
     "./",
@@ -11,6 +11,8 @@ const PRECACHE_URLS = [
     "./lib/reminders.js",
     "./lib/icons.js",
     "./lib/game-data.js",
+    "./lib/resets.js",
+    "./lib/notify-text.js",
     "./fonts/plus-jakarta-sans.woff2",
     "./manifest.json",
     "./images/icon-192.png",
@@ -21,6 +23,7 @@ const PRECACHE_URLS = [
     "./images/hi3-icon.png",
     "./images/hsr-icon.png",
     "./images/zzz-icon.png",
+    "./images/pp-icon.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -72,7 +75,7 @@ self.addEventListener("fetch", (event) => {
     );
 });
 
-// Reset reminders and low-progress nudges sent by sync-worker/worker.js.
+// Reminders sent by sync-worker/worker.js. `game` is the game a tap opens.
 self.addEventListener("push", (event) => {
     let data = {};
     try {
@@ -86,11 +89,25 @@ self.addEventListener("push", (event) => {
             icon: "./images/icon-192.png",
             badge: "./images/icon-192-maskable.png",
             tag: data.tag,
+            data: { game: data.game || null },
         })
     );
 });
 
+// Opens the app on the notification's game: an open tab is focused and told
+// which game (script.js listens for "open-game"); otherwise a new one opens
+// at ./?game=<id>.
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
-    event.waitUntil(self.clients.openWindow("./"));
+    const game = event.notification.data && event.notification.data.game;
+    event.waitUntil((async () => {
+        const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        const client = open.find((c) => new URL(c.url).origin === self.location.origin);
+        if (client) {
+            await client.focus();
+            if (game) client.postMessage({ type: "open-game", game });
+            return;
+        }
+        await self.clients.openWindow(game ? `./?game=${encodeURIComponent(game)}` : "./");
+    })());
 });

@@ -16,6 +16,12 @@
 //   PUT    /state/:pin      -> body becomes the new blob for that pin (must be JSON)
 //   PUT    /push/:deviceId  -> upsert a push-subscription record
 //   DELETE /push/:deviceId  -> remove a push-subscription record
+//   POST   /push/:deviceId/test -> send that device a test notification now
+//
+// The notification text comes from ../lib/notify-text.js, shared with the
+// app; `wrangler deploy` bundles it in.
+
+import { resolveCheck } from "../lib/notify-text.js";
 
 const ALLOWED_ORIGINS = [
     "https://nazhromar.github.io",
@@ -32,7 +38,7 @@ function corsHeaders(origin) {
     if (!isAllowedOrigin(origin)) return {};
     return {
         "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Methods": "GET, PUT, DELETE, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type",
         "Access-Control-Max-Age": "86400",
         "Vary": "Origin",
@@ -58,6 +64,9 @@ export default {
 
         const pushMatch = url.pathname.match(/^\/push\/([^/]+)$/);
         if (pushMatch) return handlePush(request, env, cors, pushMatch[1]);
+
+        const testMatch = url.pathname.match(/^\/push\/([^/]+)\/test$/);
+        if (testMatch) return handlePushTest(request, env, cors, testMatch[1]);
 
         return new Response("Not found", { status: 404, headers: cors });
     },
@@ -156,6 +165,41 @@ async function handlePush(request, env, cors, rawDeviceId) {
     return new Response("Method not allowed", { status: 405, headers: cors });
 }
 
+export const TEST_NOTIFICATION = {
+    title: "Test notification",
+    body: "Notifications from Gacha Checklist are working.",
+    tag: "test",
+};
+
+// Sends the stored subscription a notification straight away, so the
+// Settings page can show that the whole path works.
+async function handlePushTest(request, env, cors, rawDeviceId) {
+    if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405, headers: cors });
+    }
+    const deviceId = decodeURIComponent(rawDeviceId);
+    if (!DEVICE_ID_RE.test(deviceId)) {
+        return new Response("Invalid device id", { status: 400, headers: cors });
+    }
+    const raw = await env.SYNC_KV.get(`push:${deviceId}`);
+    const record = raw ? JSON.parse(raw) : null;
+    if (!record || !record.subscription) {
+        return new Response("No subscription for this device", { status: 404, headers: cors });
+    }
+    let status = 0;
+    try {
+        const res = await sendWebPush(record.subscription, TEST_NOTIFICATION, JSON.parse(env.VAPID_PRIVATE_KEY));
+        status = res.status;
+    } catch (e) {
+        status = 0;
+    }
+    const ok = status >= 200 && status < 300;
+    return new Response(JSON.stringify({ ok, status }), {
+        status: ok ? 200 : 502,
+        headers: { ...cors, "Content-Type": "application/json" },
+    });
+}
+
 // --- Push records (pure helpers, exported for the tests in /tests) ---
 
 // Below this daily-completion percentage, an "only if dailies unfinished"
@@ -183,8 +227,31 @@ function pruneSent(sent, now) {
     return out;
 }
 
+const str = (v, max) => String(v ?? "").slice(0, max);
+
+// Keeps only the fields lib/notify-text.js reads, each bounded.
+function cleanCheck(c) {
+    if (!c || typeof c !== "object" || typeof c.kind !== "string") return undefined;
+    const out = { kind: str(c.kind, 20) };
+    if (c.list !== undefined) out.list = str(c.list, 2);
+    if (Array.isArray(c.games)) out.games = c.games.filter((g) => typeof g === "string").slice(0, 20).map((g) => g.slice(0, 20));
+    if (c.cond !== undefined) out.cond = str(c.cond, 10);
+    if (Number.isFinite(c.pct)) out.pct = c.pct;
+    if (c.label !== undefined) out.label = str(c.label, 60);
+    if (c.gid !== undefined) out.gid = str(c.gid, 20);
+    if (c.id !== undefined) out.id = str(c.id, 100);
+    if (c.name !== undefined) out.name = str(c.name, 100);
+    return out;
+}
+
 // Combines what's stored with a PUT body. Returns null if there's no usable
 // push subscription in either.
+//
+// Version 3 adds, from sites that name the games in reminders: `check` on
+// each occurrence, plus the device's `progress` (per game, each list with
+// when it stops counting) and the games' `names`. The text is then worked
+// out when it's sent (computeDue). Older sites still send title/body and
+// onlyIfBehind + dailyProgressPct, which keep working.
 export function mergePushRecord(existing, incoming, now) {
     const subscription = incoming.subscription || existing?.subscription;
     if (!subscription || !subscription.endpoint) return null;
@@ -193,19 +260,27 @@ export function mergePushRecord(existing, incoming, now) {
         const occurrences = incoming.occurrences
             .filter((o) => o && typeof o.key === "string" && Number.isFinite(o.at))
             .slice(0, MAX_OCCURRENCES)
-            .map((o) => ({
-                key: o.key.slice(0, 100),
-                at: o.at,
-                title: String(o.title || "Gacha Checklist").slice(0, 100),
-                body: String(o.body || "").slice(0, 300),
-                onlyIfBehind: !!o.onlyIfBehind,
-            }));
+            .map((o) => {
+                const out = {
+                    key: o.key.slice(0, 100),
+                    at: o.at,
+                    title: str(o.title || "Gacha Checklist", 100),
+                    body: str(o.body, 300),
+                    onlyIfBehind: !!o.onlyIfBehind,
+                };
+                const check = cleanCheck(o.check);
+                if (check) out.check = check;
+                return out;
+            });
+        const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
         return {
-            version: 2,
+            version: 3,
             subscription,
             occurrences,
             sent: pruneSent(existing?.sent, now),
             dailyProgressPct: incoming.dailyProgressPct ?? existing?.dailyProgressPct ?? 0,
+            progress: isObj(incoming.progress) ? incoming.progress : existing?.progress ?? null,
+            names: isObj(incoming.names) ? incoming.names : existing?.names ?? null,
         };
     }
 
@@ -237,13 +312,19 @@ export function computeDue(record, now) {
         return record.occurrences
             .filter((o) => o.at <= now && !(o.key in sent))
             .map((o) => {
-                const skip = now - o.at > STALE_MS || (o.onlyIfBehind && !behindNow);
-                return {
-                    kind: "occurrence",
-                    key: o.key,
-                    at: o.at,
-                    notification: skip ? null : { title: o.title, body: o.body, tag: o.key.split("@")[0] },
-                };
+                const tag = o.key.split("@")[0];
+                let notification = null;
+                if (now - o.at <= STALE_MS) {
+                    if (o.check) {
+                        // Judged as of when it was due, against the latest
+                        // progress the site sent (which expires at each reset).
+                        const n = resolveCheck(o.check, { progress: record.progress, names: record.names }, o.at);
+                        if (n) notification = { title: n.title, body: n.body, tag, game: n.game };
+                    } else if (!(o.onlyIfBehind && !behindNow)) {
+                        notification = { title: o.title, body: o.body, tag };
+                    }
+                }
+                return { kind: "occurrence", key: o.key, at: o.at, notification };
             });
     }
 

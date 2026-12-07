@@ -73,3 +73,23 @@ test("malformed tasks are refused", () => {
 test("sameGameData compares content, not identity", () => {
     assert.equal(sameGameData(copy().games, bundled), true);
 });
+
+test("Petit Planet is there, resetting at 6am with dailies only", () => {
+    const pp = bundled.find(g => g.id === "pp");
+    assert.ok(pp);
+    assert.equal(pp.resetHour, 6);
+    assert.ok(pp.daily.length > 0);
+    assert.equal(pp.weekly, undefined);
+    assert.equal(pp.monthly, undefined);
+});
+
+test("resetHour must be a whole hour from 0 to 23", () => {
+    for (const bad of [24, -1, 6.5, "6"]) {
+        const mod = copy();
+        game(mod, "pp").resetHour = bad;
+        assert.match(gameDataProblem(mod, bundled), /resetHour/, String(bad));
+    }
+    const fine = copy();
+    game(fine, "hsr").resetHour = 0;
+    assert.equal(gameDataProblem(fine, bundled), null);
+});

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
     getReset, stepReset, resetsFromCurrent, gameDay, mondayIndex, isValidHHMM,
     hhmmToMinutes, minutesToHHMM, dateKey, seededRandom, abyssSeasonStart,
+    currentReset, resetHourOf, RESET_HOUR,
 } from "../lib/time.js";
 
 const local = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi);
@@ -83,4 +84,30 @@ test("Spiral Abyss season starts on the 16th at 4am, not on the 1st", () => {
     assert.equal(abyssSeasonStart(local(2026, 12, 16, 4)), local(2026, 12, 16, 4).getTime());
     // Across the new year.
     assert.equal(abyssSeasonStart(local(2027, 1, 10)), local(2026, 12, 16, 4).getTime());
+});
+
+test("a game's own reset hour: 6am for Petit Planet, 4am otherwise", () => {
+    assert.equal(resetHourOf({ id: "pp", resetHour: 6 }), 6);
+    assert.equal(resetHourOf({ id: "gi" }), RESET_HOUR);
+    assert.equal(resetHourOf({ id: "x", resetHour: 24 }), RESET_HOUR, "out of range falls back");
+    assert.equal(resetHourOf(undefined), RESET_HOUR);
+    const five = local(2026, 12, 2, 5);
+    assert.equal(getReset("d", five), local(2026, 12, 3, 4).getTime(), "4am reset already passed");
+    assert.equal(getReset("d", five, 6), local(2026, 12, 2, 6).getTime(), "6am reset still to come");
+    assert.equal(currentReset("d", five, 6), local(2026, 12, 1, 6).getTime());
+    assert.equal(getReset("w", local(2026, 12, 7, 5), 6), local(2026, 12, 7, 6).getTime(), "Monday 5am: weekly 6am reset is today");
+});
+
+test("6am resets stay on 6am across a DST change", () => {
+    // US DST starts 2027-03-14.
+    assert.deepEqual(resetsFromCurrent("d", 3, local(2027, 3, 13, 12), 6), [
+        local(2027, 3, 13, 6).getTime(),
+        local(2027, 3, 14, 6).getTime(),
+        local(2027, 3, 15, 6).getTime(),
+    ]);
+});
+
+test("gameDay with a later reset hour", () => {
+    assert.equal(gameDay(local(2026, 12, 2, 5), 6).getDate(), 1);
+    assert.equal(gameDay(local(2026, 12, 2, 5)).getDate(), 2);
 });

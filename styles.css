@@ -23,6 +23,7 @@
     --hi3-color: #ff27dc;
     --hsr-color: #9900ff;
     --zzz-color: #ff6d01;
+    --pp-color: #4fd1a5;
     /* Status colours (and the daily/weekly/monthly reset hues). */
     --danger: #f87171;
     --warning: #facc15;
@@ -808,6 +809,49 @@ body {
     color: var(--gi-color);
 }
 
+/* A reminder's game buttons: one per game, in the game's own colour. */
+.game-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.game-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 0 6px;
+}
+
+.game-chip img {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    opacity: 0.45;
+}
+
+.game-chip.on {
+    background: color-mix(in srgb, var(--game-accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--game-accent) 55%, transparent);
+    color: var(--game-accent);
+}
+
+.game-chip.on img {
+    opacity: 1;
+}
+
+.s-select {
+    width: auto;
+    min-width: 200px;
+    cursor: pointer;
+}
+
+.s-btn-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
 /* Reminder rows: summary (opens the editor) + its own switch */
 .reminder {
     border-radius: 12px;
@@ -876,7 +920,9 @@ body {
 /* Settings > Items game picker */
 .items-games {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    /* One column per game, however many there are. */
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 6px;
     margin-bottom: 14px;
 }
@@ -2268,6 +2314,10 @@ body {
 
 .zzz-theme {
     --game-accent: var(--zzz-color);
+}
+
+.pp-theme {
+    --game-accent: var(--pp-color);
 }
 
 /* --- Responsive Layout --- */
